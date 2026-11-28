@@ -42,6 +42,7 @@ body{
 h1,h2,.logo,.hero-title,.stage-title{font-family:'Plus Jakarta Sans',Nunito,system-ui,sans-serif}
 #app{max-width:600px;margin:0 auto;padding:0 16px 104px;min-height:100vh}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
 :focus-visible{outline:3px solid var(--y);outline-offset:2px}
 .svg-ic{display:inline-block;vertical-align:middle;flex-shrink:0}
 

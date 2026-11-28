@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dilo-cache-v5';
+const CACHE_NAME = 'dilo-cache-v6';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -51,18 +51,18 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        if (res && res.ok && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-        }
-        return res;
-      }).catch(() => {
+    fetch(req).then((res) => {
+      if (res && res.ok && res.type === 'basic') {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+      }
+      return res;
+    }).catch(() =>
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
         if (req.mode === 'navigate') return caches.match('./index.html');
         return new Response('', { status: 504 });
-      });
-    })
+      })
+    )
   );
 });
