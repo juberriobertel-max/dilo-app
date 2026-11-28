@@ -87,6 +87,42 @@
     </svg>`;
   }
 
+  const LUCIDE_MAP = {
+    map: 'map',
+    headphones: 'headphones',
+    mic: 'mic',
+    trophy: 'trophy',
+    bridge: 'languages',
+    flame: 'flame',
+    star: 'star',
+    lock: 'lock',
+    check: 'check',
+    crown: 'crown',
+    volume: 'volume-2',
+    sparkles: 'sparkles',
+    user: 'user-round',
+    sun: 'sun',
+    moon: 'moon',
+    key: 'key-round',
+    play: 'play',
+    stop: 'square',
+    chat: 'message-circle',
+    book: 'book-open',
+    calendar: 'calendar',
+    bell: 'bell',
+    target: 'target',
+    refresh: 'refresh-cw',
+    arrow: 'arrow-right',
+    shield: 'shield-check',
+    cloud: 'cloud',
+    sliders: 'sliders-horizontal',
+    rotate: 'rotate-ccw',
+    alert: 'alert-circle',
+    award: 'award',
+    zap: 'zap',
+    x: 'x'
+  };
+
   const ICONS = {
     map: '<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20V6.5Z"/><path d="M9 4v13.5M15 6.5V20"/>',
     headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="6" rx="2"/><rect x="17" y="13" width="4" height="6" rx="2"/>',
@@ -106,12 +142,38 @@
     key: '<circle cx="7.5" cy="15.5" r="4"/><path d="m10.5 12.5 8.5-8.5M16 7l3 3M13.5 9.5l2 2"/>',
     play: '<path d="M7 5.5v13l11-6.5-11-6.5Z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
-    chat: '<path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 4V6Z"/>'
+    chat: '<path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 4V6Z"/>',
+    book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+    target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+    arrow: '<path d="M5 12h14M13 5l7 7-7 7"/>',
+    shield: '<path d="M12 2 4 5v6.1c0 5 3.4 9.6 8 10.9 4.6-1.3 8-5.9 8-10.9V5l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
+    cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+    sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+    rotate: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
+    award: '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
+    zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>'
   };
 
   function icon(name, size = 20, strokeWidth = 2.1) {
+    const lucideName = LUCIDE_MAP[name];
+    if (typeof window !== 'undefined' && window.lucide && lucideName) {
+      return `<i data-lucide="${lucideName}" class="svg-ic" style="width:${size}px;height:${size}px" data-stroke-width="${strokeWidth}" aria-hidden="true"></i>`;
+    }
     const body = ICONS[name] || ICONS.star;
     return `<svg class="svg-ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+
+  function hydrateIcons() {
+    try {
+      if (typeof window !== 'undefined' && window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons({ attrs: { 'stroke-width': 2.1 } });
+      }
+    } catch {}
   }
 
   function stars(count = 0, max = 3, size = 15) {
@@ -124,10 +186,30 @@
     return out + '</span>';
   }
 
-  function confetti() {
+  function confetti(kind = 'default') {
     try {
       if (typeof document === 'undefined') return;
       if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (typeof window !== 'undefined' && typeof window.confetti === 'function') {
+        const colors = kind === 'gold'
+          ? ['#FFC93C', '#F59E0B', '#FDE047', '#FB923C', '#FFFBEB']
+          : ['#2F6BFF', '#0E9F7A', '#FFC93C', '#8B5CF6', '#EC4899'];
+        window.confetti({
+          particleCount: 42,
+          angle: 60,
+          spread: 58,
+          origin: { x: 0.12, y: 0.65 },
+          colors
+        });
+        window.confetti({
+          particleCount: 42,
+          angle: 120,
+          spread: 58,
+          origin: { x: 0.88, y: 0.65 },
+          colors
+        });
+        return;
+      }
       const box = document.createElement('div');
       box.className = 'confetti-box';
       const colors = ['#2F6BFF', '#0E9F7A', '#FFC93C', '#FF6B6B', '#8B5CF6'];
@@ -144,5 +226,5 @@
     } catch {}
   }
 
-  window.DILO_ART = { mascot, leagueBadge, icon, stars, confetti };
+  window.DILO_ART = { mascot, leagueBadge, icon, hydrateIcons, stars, confetti };
 })();
