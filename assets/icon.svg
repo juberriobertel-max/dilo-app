@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Dilo">
+  <rect width="512" height="512" rx="112" fill="#2F6BFF"/>
+  <text x="84" y="328" font-family="Nunito, system-ui, -apple-system, sans-serif" font-size="184" font-weight="800" letter-spacing="-8" fill="#FFFFFF">dilo</text>
+  <circle cx="408" cy="306" r="24" fill="#FFC93C"/>
+</svg>

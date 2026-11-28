@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dilo: aprende inglés, portugués y francés con método políglota</title>
+<meta name="description" content="Aprende idiomas con input comprensible, vocabulario por frecuencia, shadowing, escenas interactivas, diario de voz y puente desde el español.">
+<meta name="theme-color" content="#2F6BFF">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<main id="app"></main>
+<script src="./config.js"></script>
+<script src="./data/en-lessons.js"></script>
+<script src="./data/en-stories.js"></script>
+<script src="./data/en-speaking.js"></script>
+<script src="./data/en-bridge.js"></script>
+<script src="./data/extra-langs.js"></script>
+<script src="./js/storage.js"></script>
+<script src="./js/audio.js"></script>
+<script src="./js/analytics.js"></script>
+<script src="./js/reminders.js"></script>
+<script src="./js/app.js"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>

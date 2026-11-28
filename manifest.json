@@ -1,0 +1,42 @@
+{
+  "name": "Dilo — Aprende idiomas con método políglota",
+  "short_name": "Dilo",
+  "description": "Aprende inglés, portugués y francés con input comprensible, vocabulario de alta frecuencia, shadowing, escenas interactivas y puente desde el español.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F4F8FF",
+  "theme_color": "#2F6BFF",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Input comprensible",
+      "short_name": "Input",
+      "url": "./index.html?tab=input"
+    },
+    {
+      "name": "Shadowing y voz",
+      "short_name": "Hablar",
+      "url": "./index.html?tab=hablar"
+    },
+    {
+      "name": "Escenas interactivas",
+      "short_name": "Escenas",
+      "url": "./index.html?tab=escenas"
+    },
+    {
+      "name": "Puente ES→EN",
+      "short_name": "Puente",
+      "url": "./index.html?tab=puente"
+    }
+  ]
+}
