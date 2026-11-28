@@ -1,5 +1,8 @@
 {
   "name": "dilo-app",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@andresaya/edge-tts": "^1.9.1"
+  }
 }

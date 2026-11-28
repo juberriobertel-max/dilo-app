@@ -25,6 +25,9 @@
       theme: '',
       rate: 0.9,
       accent: 'en-US',
+      ttsMode: 'neural',
+      voiceMap: {},
+      deviceVoiceMap: {},
       pro: false,
       savedHintSeen: false,
       u: 0
@@ -39,6 +42,9 @@
     if (!s.srs || typeof s.srs !== 'object') s.srs = {};
     if (!s.hab || typeof s.hab !== 'object') s.hab = { d: '', i: 0, v: 0, o: 0 };
     if (!Array.isArray(s.vlogs)) s.vlogs = [];
+    s.ttsMode = s.ttsMode === 'device' ? 'device' : 'neural';
+    if (!s.voiceMap || typeof s.voiceMap !== 'object' || Array.isArray(s.voiceMap)) s.voiceMap = {};
+    if (!s.deviceVoiceMap || typeof s.deviceVoiceMap !== 'object' || Array.isArray(s.deviceVoiceMap)) s.deviceVoiceMap = {};
     return s;
   }
 
@@ -90,6 +96,8 @@
       srs: mergedSrs,
       vlogs: mergedVlogs,
       hab: (newer.hab?.d || '') >= (older.hab?.d || '') ? newer.hab : older.hab,
+      voiceMap: { ...older.voiceMap, ...newer.voiceMap },
+      deviceVoiceMap: { ...older.deviceVoiceMap, ...newer.deviceVoiceMap },
       pro: Boolean(a.pro || b.pro),
       savedHintSeen: Boolean(a.savedHintSeen || b.savedHintSeen),
       u: Math.max(a.u || 0, b.u || 0)

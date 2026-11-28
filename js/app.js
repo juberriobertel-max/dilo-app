@@ -101,6 +101,7 @@
   }
   function startSessionTimer() { sessT0 = Date.now(); }
   function cleanup() {
+    closeVoiceModal();
     flushSessionTime(0);
     timers.forEach(clearTimeout); timers.clear();
     intervals.forEach(clearInterval); intervals.clear();
@@ -111,8 +112,15 @@
 
   const L = () => DATA[S.lang] || DATA.en;
   const langTag = () => (S.lang === 'en' ? (S.accent || 'en-US') : L().tts);
-  const speak = (t, slow, rateOverride, cb) => AUDIO.speak(t, { langTag: langTag(), langKey: S.lang, slow, rate: rateOverride || S.rate || 0.9, onend: cb });
-  const speakAs = (t, w, cb, rateOverride) => AUDIO.speakAs(t, w, { langTag: langTag(), langKey: S.lang, rate: rateOverride || S.rate || 0.9, onend: cb });
+  const voiceOpts = () => ({
+    langTag: langTag(),
+    langKey: S.lang,
+    ttsMode: S.ttsMode || 'neural',
+    voiceId: (S.voiceMap && S.voiceMap[langTag()]) || '',
+    deviceVoiceName: (S.deviceVoiceMap && S.deviceVoiceMap[langTag()]) || ''
+  });
+  const speak = (t, slow, rateOverride, cb) => AUDIO.speak(t, { ...voiceOpts(), slow, rate: rateOverride || S.rate || 0.9, onend: cb });
+  const speakAs = (t, w, cb, rateOverride) => AUDIO.speakAs(t, w, { ...voiceOpts(), rate: rateOverride || S.rate || 0.9, onend: cb });
   const ALL = () => L().units.flatMap((u) => u.ls.flatMap((l) => l.w)).concat((L().stories || []).flatMap((s) => s.k || [])).filter((w, i, a) => a.findIndex((x) => x[0] === w[0]) === i);
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -211,6 +219,107 @@
     }
   }
 
+  let unsubVoiceModal = null;
+  function closeVoiceModal() {
+    if (unsubVoiceModal) { unsubVoiceModal(); unsubVoiceModal = null; }
+    const m = $('#vmodal');
+    if (m) m.remove();
+  }
+
+  function refreshVoiceLabels() {
+    const tag = langTag(), vi = AUDIO.getSelectedVoiceInfo(tag, S);
+    const chip = $('#openVoice');
+    if (chip && curTab === 'hoy') chip.textContent = `🎙️ Voz: ${vi.primaryName}${vi.isNeural ? ' · HD' : ''}`;
+    const info = $('#accVoiceInfo');
+    if (info) info.innerHTML = `${vi.isNeural ? '✨ Neural HD (gratis)' : '📱 Voz del dispositivo'} · Principal: <b>${esc(vi.primaryName)}</b> · Diálogos: <b>${esc(vi.primaryName)} + ${esc(vi.partnerName)}</b>`;
+  }
+
+  function openVoiceModal() {
+    closeVoiceModal();
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-bg';
+    wrap.id = 'vmodal';
+    document.body.appendChild(wrap);
+
+    const drawModal = () => {
+      const tag = langTag(), mode = S.ttsMode === 'device' ? 'device' : 'neural';
+      const neuralList = AUDIO.getNeuralVoices(tag);
+      const devList = AUDIO.getDeviceVoices(tag);
+      const vi = AUDIO.getSelectedVoiceInfo(tag, S);
+      const curDev = (S.deviceVoiceMap && S.deviceVoiceMap[tag]) || '';
+      const rate = S.rate || 0.9;
+      const isFile = typeof location !== 'undefined' && location.protocol === 'file:';
+
+      wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Elegir voz del narrador">
+        <div class="row"><b>🎙️ Voz del narrador (${esc(tag)})</b><button class="x" id="vmClose" aria-label="Cerrar">✕</button></div>
+        <div class="seg" style="margin:2px 0">
+          <button class="btn sm ${mode === 'neural' ? '' : 'sec'}" id="vmNeural">✨ Neural HD (gratis)</button>
+          <button class="btn sm ${mode === 'device' ? '' : 'sec'}" id="vmDevice">📱 Del dispositivo</button>
+        </div>
+        ${mode === 'neural'
+          ? `<div class="vgrid">${neuralList.map((v) => `<div class="vcard ${vi.primaryId === v.id ? 'on' : ''}" data-vid="${esc(v.id)}" role="button" tabindex="0">
+              <div class="vtop"><b>${v.gender === 'F' ? '👩' : '👨'} ${esc(v.name)}</b><span class="vplay" data-vplay="${esc(v.id)}">▶ Probar</span></div>
+              <small>${esc(v.style)}</small>
+            </div>`).join('')}</div>
+            <div class="tip" style="margin:2px 0">🎭 En historias y diálogos alternamos <b>${esc(vi.primaryName)}</b> y <b>${esc(vi.partnerName)}</b> automáticamente.${isFile ? ' (En archivo local usa la voz de tu dispositivo; en web usa Neural HD).' : ''}</div>`
+          : `<div>
+              <small style="display:block;margin-bottom:6px;color:var(--mut)">Funciona sin internet usando las voces instaladas en tu teléfono o PC:</small>
+              <select class="in" id="devVoiceSel" aria-label="Voz del dispositivo">
+                <option value="" ${!curDev ? 'selected' : ''}>Automática (mejor disponible)</option>
+                ${devList.map((v) => `<option value="${esc(v.name)}" ${curDev === v.name ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('')}
+              </select>
+              <button class="btn alt" id="devVoiceTest" style="margin:0">🔊 Probar voz</button>
+              ${!devList.length ? '<small style="color:var(--mut)">Tu navegador aún está cargando las voces o no tiene voces para este idioma.</small>' : ''}
+            </div>`}
+        <div>
+          <small style="display:block;font-weight:800;margin-bottom:4px">Velocidad predeterminada:</small>
+          <div class="pillrow">${[0.75, 0.9, 1.0, 1.1].map((r) => `<button class="chip ${rate === r ? 'on' : ''}" data-vmr="${r}">${r}x</button>`).join('')}</div>
+        </div>
+      </div>`;
+
+      $('#vmClose').onclick = closeVoiceModal;
+      $('#vmNeural').onclick = () => { S.ttsMode = 'neural'; STORE.save(S); refreshVoiceLabels(); drawModal(); };
+      $('#vmDevice').onclick = () => { S.ttsMode = 'device'; STORE.save(S); refreshVoiceLabels(); drawModal(); };
+
+      wrap.querySelectorAll('[data-vid]').forEach((card) => {
+        const pick = () => {
+          const vid = card.dataset.vid;
+          const vObj = neuralList.find((x) => x.id === vid) || neuralList[0];
+          S.ttsMode = 'neural';
+          S.voiceMap = { ...(S.voiceMap || {}), [tag]: vid };
+          STORE.save(S);
+          refreshVoiceLabels();
+          drawModal();
+          AUDIO.speak(vObj.sample, { ...voiceOpts(), voiceId: vid, rate: S.rate || 0.9 });
+        };
+        card.onclick = pick;
+        card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
+      });
+
+      const dSel = $('#devVoiceSel');
+      if (dSel) dSel.onchange = (e) => {
+        S.deviceVoiceMap = { ...(S.deviceVoiceMap || {}), [tag]: e.target.value };
+        STORE.save(S);
+        refreshVoiceLabels();
+      };
+      const dTest = $('#devVoiceTest');
+      if (dTest) dTest.onclick = () => {
+        const sample = (neuralList[0] && neuralList[0].sample) || 'Hello! Welcome to Dilo.';
+        speak(sample, false, S.rate || 0.9);
+      };
+
+      wrap.querySelectorAll('[data-vmr]').forEach((b) => b.onclick = () => {
+        S.rate = +b.dataset.vmr;
+        STORE.save(S);
+        drawModal();
+      });
+    };
+
+    wrap.onclick = (e) => { if (e.target === wrap) closeVoiceModal(); };
+    unsubVoiceModal = AUDIO.onVoicesChanged(drawModal);
+    drawModal();
+  }
+
   function renderTab() {
     cleanup();
     syncDayState();
@@ -249,7 +358,7 @@
       ${['en', 'pt', 'fr'].filter((k) => DATA[k]).map((k) => `<button class="chip ${S.lang === k ? 'on' : ''}" data-lang="${k}">${DATA[k].flag} ${esc(DATA[k].n)}</button>`).join('')}
       <button class="chip" disabled>🇮🇹 Italiano (pronto)</button>
     </div>
-    ${S.lang === 'en' && langObj.accents ? `<div class="pillrow"><small style="color:var(--mut);align-self:center">Acento:</small>${langObj.accents.map(([code, lbl]) => `<button class="chip ${(S.accent || 'en-US') === code ? 'on' : ''}" data-acc="${code}">${lbl}</button>`).join('')}</div>` : ''}
+    ${(() => { const vi = AUDIO.getSelectedVoiceInfo(langTag(), S); return `<div class="pillrow">${S.lang === 'en' && langObj.accents ? `<small style="color:var(--mut);align-self:center">Acento:</small>${langObj.accents.map(([code, lbl]) => `<button class="chip ${(S.accent || 'en-US') === code ? 'on' : ''}" data-acc="${code}">${lbl}</button>`).join('')}` : ''}<button class="chip" id="openVoice">🎙️ Voz: ${esc(vi.primaryName)}${vi.isNeural ? ' · HD' : ''}</button></div>`; })()}
     <div class="goal">
       <div class="row"><b>⏱️ Tu micro-hábito de hoy</b><button class="chip" id="edhab">${editHabit ? 'Cerrar' : 'Editar rutina'}</button></div>
       <small style="color:var(--mut)">${esc(S.anchor || '☕ Con el café')} · Meta: ${gMin} min/día · Hoy: ${dmin} min (${S.dxp || 0} XP)</small>
@@ -282,6 +391,7 @@
 
     bindChrome();
     app.onclick = (e) => {
+      if (e.target.closest('#openVoice')) return openVoiceModal();
       const lg = e.target.closest('[data-lang]'); if (lg) { S.lang = lg.dataset.lang; shadowPackId = ''; vlogPromptId = ''; STORE.save(S); return home(); }
       const ac = e.target.closest('[data-acc]'); if (ac) { S.accent = ac.dataset.acc; STORE.save(S); return home(); }
       const b = e.target.closest('.les[data-id]'); if (b) { const l = L().units.flatMap((u) => u.ls).find((x) => x.id === b.dataset.id); if (l) run(l.w, l.id); return; }
@@ -498,6 +608,7 @@
     <div class='tools'>
       <button class='chip' id='pa'>▶ Escuchar todo</button>
       ${[0.75, 0.9, 1.05].map((r) => `<button class='chip ${rate === r ? 'on' : ''}' data-sr='${r}'>${r}x</button>`).join('')}
+      <button class='chip' id='openVoice'>🎙️ Voz</button>
     </div>
     <div id='glh' class='hintbox' hidden></div>
     <div class='chat' id='ch'></div>
@@ -532,6 +643,7 @@
     $('#pa').onclick = () => { if (on) { halt(); $('#pa').textContent = '▶ Escuchar todo'; mark(-1); return; } AUDIO.cancel(); k = 0; on = true; $('#pa').textContent = '⏹ Detener'; nx(); };
     document.querySelectorAll('[data-ph]').forEach((b) => b.onclick = () => { phase = +b.dataset.ph; draw(); });
     document.querySelectorAll('[data-sr]').forEach((b) => b.onclick = () => { rate = +b.dataset.sr; S.rate = rate; STORE.save(S); draw(); });
+    if ($('#openVoice')) $('#openVoice').onclick = () => { halt(); $('#pa').textContent = '▶ Escuchar todo'; openVoiceModal(); };
     $('#qx').onclick = () => { halt(); renderTab(); };
     document.querySelectorAll('[data-s]').forEach((b) => b.onclick = () => { rec(s.k[+b.dataset.s], false); STORE.save(S); b.textContent = '✓ Guardada'; b.disabled = true; });
     $('#shd').onclick = () => { halt(); curTab = 'hablar'; speakMode = 'shadow'; shadowPackId = 'story:' + s.id; shadowIdx = 0; shadowRecUrl = null; renderTab(); };
@@ -596,7 +708,7 @@
         <div class="stress">${it.stress}</div>
         <p class="es" style="margin:2px 0"><b>Significado:</b> ${esc(it.es)}</p>
         <div class="tip">💡 ${esc(it.tip)}</div>
-        <div class="pillrow">${[0.7, 0.9, 1.0].map((r) => `<button class="chip ${rate === r ? 'on' : ''}" data-sr="${r}">${r}x</button>`).join('')}</div>
+        <div class="pillrow">${[0.7, 0.9, 1.0].map((r) => `<button class="chip ${rate === r ? 'on' : ''}" data-sr="${r}">${r}x</button>`).join('')}<button class="chip" id="openVoice">🎙️ Voz</button></div>
         <div class="seg">
           <button class="btn" id="s_play">▶ Modelo</button>
           <button class="btn alt" style="margin:0" id="s_eco">${ecoOn ? '⏹ Detener Eco' : '🔁 Modo Eco x3'}</button>
@@ -616,6 +728,7 @@
       $('#spsel').onchange = (e) => { shadowPackId = e.target.value; shadowIdx = 0; shadowRecUrl = null; renderShadow(); };
       $('#stsel').onchange = (e) => { if (e.target.value) { shadowPackId = e.target.value; shadowIdx = 0; shadowRecUrl = null; renderShadow(); } };
       body.querySelectorAll('[data-sr]').forEach((b) => b.onclick = () => { rate = +b.dataset.sr; S.rate = rate; STORE.save(S); draw(); });
+      if ($('#openVoice')) $('#openVoice').onclick = () => { ecoOn = false; AUDIO.cancel(); openVoiceModal(); };
       $('#s_play').onclick = () => { ecoOn = false; speak(it.en, false, rate); };
       $('#s_eco').onclick = () => {
         if (ecoOn) { ecoOn = false; AUDIO.cancel(); draw(); return; }
@@ -971,9 +1084,14 @@
          <button class="lnk" id="sbRec">Olvidé mi contraseña</button>`}
       <div id="sbMsg" class="es"></div>
     </div>` : ''}
+    ${(() => { const vi = AUDIO.getSelectedVoiceInfo(langTag(), S); return `<div class="card">
+      <div class="row"><b>🎙️ Voz del narrador</b><span class="badge">${vi.isNeural ? 'Neural HD' : 'Dispositivo'}</span></div>
+      <small id="accVoiceInfo" style="color:var(--mut)">${vi.isNeural ? '✨ Neural HD (gratis)' : '📱 Voz del dispositivo'} · Principal: <b>${esc(vi.primaryName)}</b> · Diálogos: <b>${esc(vi.primaryName)} + ${esc(vi.partnerName)}</b></small>
+      <div class="seg"><button class="btn sec sm" id="accVoiceTest">🔊 Probar voz</button><button class="btn sm" id="openVoice">Cambiar voz</button></div>
+    </div>`; })()}
     <div class="card">
       <div class="row"><b>✨ Dilo Pro</b><span class="badge pro">${S.pro ? 'Activo' : 'Opcional'}</span></div>
-      <small style="color:var(--mut)"><b>Gratis siempre:</b> 600+ frases (A1–B2), 30 historias i+1, Shadowing, Diario de voz, Puente ES→EN, PT y FR.<br><b>Dilo Pro:</b> Conversación libre con IA ilimitada, audios neurales HD y sin anuncios.</small>
+      <small style="color:var(--mut)"><b>Gratis siempre:</b> 600+ frases (A1–B2), 30 historias i+1, voces neurales HD, Shadowing, Diario de voz, Puente ES→EN, PT y FR.<br><b>Dilo Pro:</b> Conversación libre con IA ilimitada y sin anuncios.</small>
       ${window.DILO_CONFIG?.proCheckoutUrl ? `<a class="btn" style="text-align:center;text-decoration:none" href="${esc(window.DILO_CONFIG.proCheckoutUrl)}" target="_blank" rel="noopener">Conocer Dilo Pro</a>` : '<small style="color:var(--mut)">Próximamente al activar pasarela de pago en config.js.</small>'}
     </div>
     <div class="card">
@@ -998,6 +1116,8 @@
     $('#nm').onchange = (e) => { S.name = e.target.value.trim().slice(0, 24); STORE.save(S); };
     $('#qx').onclick = renderTab;
     const msg = (t) => { $('#am').textContent = t; };
+    if ($('#openVoice')) $('#openVoice').onclick = openVoiceModal;
+    if ($('#accVoiceTest')) $('#accVoiceTest').onclick = () => { const vi = AUDIO.getSelectedVoiceInfo(langTag(), S); const list = AUDIO.getNeuralVoices(langTag()); const vObj = list.find((v) => v.id === vi.primaryId) || list[0]; speak(vObj ? vObj.sample : 'Hello from Dilo!', false, S.rate || 0.9); };
     if ($('#pwaBtn')) $('#pwaBtn').onclick = () => REM.promptInstall();
 
     if (sbOn) {

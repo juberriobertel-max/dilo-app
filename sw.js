@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dilo-cache-v2';
+const CACHE_NAME = 'dilo-cache-v3';
 const CORE_ASSETS = [
   './',
   './index.html',

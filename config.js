@@ -6,6 +6,7 @@ window.DILO_CONFIG = {
   analyticsProvider: '', // '', 'plausible', o 'posthog'
   analyticsDomain: '',
   aiEndpoint: '/api/chat',
+  ttsEndpoint: '/api/tts',
   audioBaseUrl: '', // Ej: '/audio' si generaste MP3 con scripts/generate-audio.mjs
   proCheckoutUrl: '' // Enlace de pago (Stripe / LemonSqueezy / MercadoPago)
 };
