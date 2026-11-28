@@ -2,6 +2,8 @@
   const K = 'dilo_v1';
   const SB_K = 'dilo_sb_session';
   const cfg = () => window.DILO_CONFIG || {};
+  const CEFR_ORDER = ['Pre-A1', 'A1', 'A2', 'B1', 'B2'];
+  const LEAGUE_ORDER = ['bronze', 'silver', 'gold', 'platinum', 'sapphire', 'emerald', 'diamond', 'legend'];
 
   function defState() {
     return {
@@ -10,6 +12,14 @@
       last: '',
       done: {},
       srs: {},
+      stars: {},
+      crowns: {},
+      unlockedLv: {},
+      pronHistory: [],
+      accHistory: [],
+      bestLeague: 'bronze',
+      avatar: '🦜',
+      onboarded: false,
       day: '',
       dxp: 0,
       dmin: 0,
@@ -38,14 +48,44 @@
     const base = defState();
     if (!raw || typeof raw !== 'object') return base;
     const s = { ...base, ...raw };
-    if (!s.done || typeof s.done !== 'object') s.done = {};
-    if (!s.srs || typeof s.srs !== 'object') s.srs = {};
+    if (!s.done || typeof s.done !== 'object' || Array.isArray(s.done)) s.done = {};
+    if (!s.srs || typeof s.srs !== 'object' || Array.isArray(s.srs)) s.srs = {};
+    if (!s.stars || typeof s.stars !== 'object' || Array.isArray(s.stars)) s.stars = {};
+    if (!s.crowns || typeof s.crowns !== 'object' || Array.isArray(s.crowns)) s.crowns = {};
+    if (!s.unlockedLv || typeof s.unlockedLv !== 'object' || Array.isArray(s.unlockedLv)) s.unlockedLv = {};
+    if (!Array.isArray(s.pronHistory)) s.pronHistory = [];
+    if (!Array.isArray(s.accHistory)) s.accHistory = [];
     if (!s.hab || typeof s.hab !== 'object') s.hab = { d: '', i: 0, v: 0, o: 0 };
     if (!Array.isArray(s.vlogs)) s.vlogs = [];
     s.ttsMode = s.ttsMode === 'device' ? 'device' : 'neural';
     if (!s.voiceMap || typeof s.voiceMap !== 'object' || Array.isArray(s.voiceMap)) s.voiceMap = {};
     if (!s.deviceVoiceMap || typeof s.deviceVoiceMap !== 'object' || Array.isArray(s.deviceVoiceMap)) s.deviceVoiceMap = {};
+    if (!LEAGUE_ORDER.includes(s.bestLeague)) s.bestLeague = 'bronze';
+    if (!s.avatar) s.avatar = '🦜';
+    if (raw.onboarded == null && ((raw.xp || 0) > 0 || Object.keys(s.done).length > 0)) {
+      s.onboarded = true;
+    } else {
+      s.onboarded = Boolean(s.onboarded);
+    }
     return s;
+  }
+
+  function maxObjNums(a, b) {
+    const out = { ...(a || {}) };
+    for (const [k, v] of Object.entries(b || {})) {
+      out[k] = Math.max(Number(out[k]) || 0, Number(v) || 0);
+    }
+    return out;
+  }
+
+  function mergeUnlockedLv(a, b) {
+    const out = { ...(a || {}) };
+    for (const [k, v] of Object.entries(b || {})) {
+      const ia = CEFR_ORDER.indexOf(out[k] || '');
+      const ib = CEFR_ORDER.indexOf(v || '');
+      if (ib > ia) out[k] = v;
+    }
+    return out;
   }
 
   function mergeStates(localRaw, remoteRaw) {
@@ -55,6 +95,9 @@
     const older = newer === a ? b : a;
 
     const mergedDone = { ...older.done, ...newer.done };
+    const mergedStars = maxObjNums(older.stars, newer.stars);
+    const mergedCrowns = { ...older.crowns, ...newer.crowns };
+    const mergedUnlockedLv = mergeUnlockedLv(older.unlockedLv, newer.unlockedLv);
     const mergedSrs = {};
     const keys = new Set([...Object.keys(a.srs), ...Object.keys(b.srs)]);
     for (const k of keys) {
@@ -83,6 +126,7 @@
 
     const sameDay = a.day && a.day === b.day;
     const activeDay = (newer.day || '') >= (older.day || '') ? newer.day : older.day;
+    const bestLg = LEAGUE_ORDER.indexOf(a.bestLeague) >= LEAGUE_ORDER.indexOf(b.bestLeague) ? a.bestLeague : b.bestLeague;
 
     return {
       ...newer,
@@ -93,6 +137,13 @@
       dxp: sameDay ? Math.max(a.dxp || 0, b.dxp || 0) : (newer.day === activeDay ? newer.dxp : older.dxp),
       dmin: sameDay ? Math.max(a.dmin || 0, b.dmin || 0) : (newer.day === activeDay ? newer.dmin : older.dmin),
       done: mergedDone,
+      stars: mergedStars,
+      crowns: mergedCrowns,
+      unlockedLv: mergedUnlockedLv,
+      pronHistory: (newer.pronHistory?.length ? newer.pronHistory : older.pronHistory).slice(-30),
+      accHistory: (newer.accHistory?.length ? newer.accHistory : older.accHistory).slice(-30),
+      bestLeague: bestLg,
+      onboarded: Boolean(a.onboarded || b.onboarded),
       srs: mergedSrs,
       vlogs: mergedVlogs,
       hab: (newer.hab?.d || '') >= (older.hab?.d || '') ? newer.hab : older.hab,
@@ -115,7 +166,6 @@
     } catch {
       sbSession = null;
     }
-    // Capturar hash de retorno OAuth de Supabase (#access_token=...)
     try {
       if (typeof location !== 'undefined' && location.hash && location.hash.includes('access_token=')) {
         const params = new URLSearchParams(location.hash.slice(1));
@@ -346,6 +396,7 @@
     signInWithGoogle,
     signOut,
     syncSupabase,
+    getAuthHeaders: (extra) => (sbSession?.access_token && hasSupabase() ? sbHeaders(extra) : null),
     getCloudMode: () => (sbSession?.access_token && hasSupabase() ? 'supabase' : claudeRef ? 'claude' : 'local'),
     getUser: () => sbSession?.user || null
   };

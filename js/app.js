@@ -2,19 +2,23 @@
   const DATA = window.DILO_DATA || {};
   const STORE = window.DILO_STORE;
   const AUDIO = window.DILO_AUDIO;
+  const ART = window.DILO_ART;
+  const PRON = window.DILO_PRON;
+  const PROG = window.DILO_PROG;
+  const LEAGUES = window.DILO_LEAGUES;
   const ANALYTICS = window.DILO_ANALYTICS;
   const REM = window.DILO_REMINDERS;
 
   const $ = (s) => document.querySelector(s);
   const app = $('#app');
-  const GOAL = 50;
   const LVU = { 'Pre-A1': 'A1', A1: 'A1', A2: 'A2', B1: 'B1', B2: 'B2' };
   const ANCHORS = ['☕ Con el café', '🚌 En el camino', '🍽️ Después de comer', '🌙 Antes de dormir'];
+  const AVATARS = ['🦜', '🦊', '🦉', '🦁', '🐬', '🚀', '⚡', '🎯'];
   const MOTIV = [
     'Equivocarte al hablar es la señal más rápida de que estás aprendiendo.',
     '15 minutos todos los días vencen a 3 horas solo los domingos.',
     'No busques perfección: busca que te entiendan hoy y mejora mañana.',
-    'Si entiendes el 70% de una historia por contexto, estás en tu nivel ideal (i+1).',
+    'Si entiendes el 70 % de una historia por contexto, estás en tu nivel ideal (i+1).',
     'Tu español no es un obstáculo: es un atajo con cientos de palabras ya conocidas.'
   ];
   const EN_TQ = [
@@ -32,11 +36,11 @@
     ['B2', 'She suggested ___ the meeting.', ['postponing', 'to postpone', 'postpone']]
   ];
   const LVM = {
-    'Pre-A1': 'Vas a empezar desde cero, y está perfecto. Empieza por la Unidad 1, el Kit Top 30 y el Input A1.',
-    A1: 'Ya manejas lo básico. Refuerza la Unidad 1–2 e historias A1/A2.',
-    A2: 'Te defiendes en situaciones cotidianas. Tu punto dulce i+1 son historias A2/B1 y la Unidad 3.',
-    B1: 'Ya puedes comunicarte con soltura. Aprovecha las Unidades 4–7, Escenas B1 y Shadowing real.',
-    B2: 'Tu nivel es avanzado. Explora las Unidades 8–10, Escenas B2 y Diario de voz libre.'
+    'Pre-A1': 'Empiezas desde cero: arrancamos por la Unidad 1 e Historias A1.',
+    A1: 'Ya manejas lo básico. Refuerza la Unidad 1–2 e historias A1.',
+    A2: 'Te defiendes en situaciones cotidianas. Desbloqueamos hasta A2 para ti.',
+    B1: 'Ya puedes comunicarte con soltura. Desbloqueamos unidades e historias hasta B1.',
+    B2: 'Nivel avanzado detectado. Todo el camino hasta B2 está desbloqueado.'
   };
 
   let S = STORE.load();
@@ -63,13 +67,8 @@
     for (const [rx, rp] of CONTRACTIONS) t = t.replace(rx, rp);
     return t.replace(/[.,!?¿¡“”"']/g, '').replace(/\s+/g, ' ').trim();
   };
-  const sim = (a, b) => {
-    const x = norm(a).split(' ').filter(Boolean);
-    const y = norm(b).split(' ').filter(Boolean);
-    return y.length ? y.filter((w) => x.includes(w)).length / y.length : 0;
-  };
 
-  let secAcc = 0, sessT0 = 0, activeRec = null, activeStream = null, activeSR = null;
+  let secAcc = 0, sessT0 = 0, activeRec = null, activeStream = null, activeSR = null, stopMeterFn = null;
   const timers = new Set(), intervals = new Set();
   const setTO = (fn, ms) => { const id = setTimeout(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; };
   const setIV = (fn, ms) => { const id = setInterval(fn, ms); intervals.add(id); return id; };
@@ -88,6 +87,8 @@
   syncDayState();
 
   function stopMedia() {
+    try { if (stopMeterFn) stopMeterFn(); } catch {}
+    stopMeterFn = null;
     try { if (activeRec && activeRec.state !== 'inactive') activeRec.stop(); } catch {}
     try { if (activeStream) activeStream.getTracks().forEach((t) => t.stop()); } catch {}
     try { if (activeSR) activeSR.abort(); } catch {}
@@ -147,13 +148,37 @@
   let curTab = 'hoy', editHabit = false, inputFilter = 'all', inputOther = false;
   let speakMode = 'shadow', shadowPackId = '', shadowIdx = 0, shadowRecUrl = null;
   let vlogFilter = 'all', vlogPromptId = '', vlogUrl = null;
-  let sceneMode = 'guided', bridgeSec = 'cog', showSaveModal = false;
+  let sceneMode = 'guided', bridgeSec = 'cog', showSaveModal = false, pathNotice = '';
 
   function streakDisplay() {
     const t = day(), y = day(1), d2 = day(2), wk = isoWeek(t);
     if (S.last === t || S.last === y) return { n: S.streak, canRescue: false };
     if (S.last === d2 && S.streak > 0 && S.rescue !== wk) return { n: S.streak, canRescue: true };
     return { n: 0, canRescue: false };
+  }
+
+  function recordPronScore(score) {
+    if (typeof score !== 'number' || Number.isNaN(score)) return;
+    S.pronHistory = (S.pronHistory || []).concat([Math.max(0, Math.min(100, Math.round(score)))]).slice(-30);
+    STORE.save(S);
+    LEAGUES.syncProfile(S, L());
+  }
+
+  function renderPronResult(target, transcripts, boxEl, langKey) {
+    if (!boxEl) return null;
+    const res = PRON.evaluate(target, transcripts, langKey || S.lang);
+    const pillCls = res.score >= 80 ? 'hi' : res.score >= 60 ? 'mid' : 'lo';
+    boxEl.innerHTML = `<div class="pron-card">
+      <div class="pron-head"><b>🎙️ Diagnóstico de pronunciación</b><span class="score-pill ${pillCls}">${res.score}% · ${esc(res.grade)}</span></div>
+      ${res.bestTranscript ? `<small style="color:var(--mut)">Lo que sonó: “${esc(res.bestTranscript)}”</small>` : ''}
+      <div class="pwords">${res.words.map((w) => `<button type="button" class="pw ${w.status}" data-pw="${esc(w.target)}" title="Toca para escuchar despacio">${esc(w.target)}${w.status === 'close' && w.spoken ? `<small>sonó “${esc(w.spoken)}”</small>` : w.status === 'miss' ? '<small>faltó / poco claro</small>' : ''}</button>`).join('')}</div>
+      <small style="color:var(--mut)">Toca cualquier palabra en amarillo o rojo para escucharla despacio.</small>
+      ${res.tips.map((t) => `<div class="ptip"><b>💡 ${esc(t.title)}</b><span>${esc(t.fix)}</span></div>`).join('')}
+    </div>`;
+    boxEl.querySelectorAll('[data-pw]').forEach((b) => {
+      b.onclick = () => speak(b.dataset.pw, true);
+    });
+    return res;
   }
 
   function awardProgress(xpGain, habKey) {
@@ -178,17 +203,32 @@
     return rescued;
   }
 
-  const adHtml = () => S.pro ? '' : '<div class="ad">Espacio para anuncio (nunca dentro de un ejercicio) · <button class="lnk" id="goProAd" style="padding:0">Quitar con Dilo Pro</button></div>';
+  const adHtml = () => S.pro ? '' : '<div class="ad">Espacio para anuncio (nunca dentro de ejercicios) · <button class="lnk" id="goProAd" style="padding:0">Quitar con Dilo Pro</button></div>';
 
   function headerHtml() {
     const sd = streakDisplay();
+    const sk = LEAGUES.computeSkill(S, L());
     const isDark = S.theme === 'dark' || (!S.theme && window.matchMedia && window.matchMedia('(prefers-color-scheme:dark)').matches);
-    return `<div class="hd"><div class="logo">dilo</div><div class="st"><span title="${sd.canRescue ? 'Escudo listo: practica hoy para salvar tu racha' : 'Racha actual'}">🔥 ${sd.n}${sd.canRescue ? '🛡️' : ''}</span><span>⭐ ${S.xp}</span><button class='iconbtn' id='thm' aria-label='Cambiar tema'>${isDark ? '☀️' : '🌙'}</button><button class='iconbtn' id='acc' aria-label='Mi cuenta'>👤</button></div></div>`;
+    return `<div class="hd">
+      <div class="logo">dilo<span class="logo-dot"></span></div>
+      <div class="st">
+        <span class="stat-pill streak" title="${sd.canRescue ? 'Escudo listo: practica hoy para salvar tu racha' : 'Racha actual'}">${ART.icon('flame', 16)} ${sd.n}${sd.canRescue ? '🛡️' : ''}</span>
+        <button class="stat-pill lgbtn" id="goLigas" title="Liga ${esc(sk.tier.name)} (${sk.score} pts)">${ART.leagueBadge(sk.tier.id, 22)}<span>${esc(sk.tier.name)}</span></button>
+        <button class="iconbtn" id="thm" aria-label="Cambiar tema">${ART.icon(isDark ? 'sun' : 'moon', 17)}</button>
+        <button class="iconbtn" id="acc" aria-label="Mi cuenta">${ART.icon('user', 17)}</button>
+      </div>
+    </div>`;
   }
 
   function navHtml() {
-    const tabs = [['hoy', '🏠', 'Hoy'], ['input', '🎧', 'Input'], ['hablar', '🗣️', 'Hablar'], ['escenas', '🎭', 'Escenas'], ['puente', '🌉', 'Puente']];
-    return `<nav class="bnav" aria-label="Navegación principal"><div class="bnav-in">${tabs.map(([id, ic, lb]) => `<button class="ntab ${curTab === id ? 'on' : ''}" data-tab="${id}"><span>${ic}</span><span>${lb}</span></button>`).join('')}</div></nav>`;
+    const tabs = [
+      ['hoy', ART.icon('map', 19), 'Aprender'],
+      ['input', ART.icon('headphones', 19), 'Historias'],
+      ['hablar', ART.icon('mic', 19), 'Hablar'],
+      ['ligas', ART.icon('trophy', 19), 'Ligas'],
+      ['puente', ART.icon('bridge', 19), 'Puente']
+    ];
+    return `<nav class="bnav" aria-label="Navegación principal"><div class="bnav-in">${tabs.map(([id, ic, lb]) => `<button class="ntab ${curTab === id ? 'on' : ''}" data-tab="${id}">${ic}<span>${lb}</span></button>`).join('')}</div></nav>`;
   }
 
   function modalHtml() {
@@ -196,8 +236,8 @@
     const sbOn = STORE.hasSupabase();
     return `<div class="modal-bg" id="mbg"><div class="modal" role="dialog" aria-modal="true">
       <div class="row"><b>🎉 ¡Gran primera práctica!</b><button class="x" id="mclose" aria-label="Cerrar">✕</button></div>
-      <p style="margin:0;font-size:.95rem">${sbOn ? 'Crea una cuenta gratis con Google o correo para no perder tu racha en ningún dispositivo.' : 'Tu progreso ya está guardado en este dispositivo. Si quieres pasarlo a otro celular o instalar Dilo como app, ve a Mi cuenta.'}</p>
-      <button class="btn" id="mgoacc">${sbOn ? 'Guardar mi racha ahora' : 'Ver código / Instalar app'}</button>
+      <p style="margin:0;font-size:.94rem">${sbOn ? 'Crea una cuenta gratis con Google o correo para guardar tu liga, estrellas y racha en cualquier dispositivo.' : 'Tu progreso ya está guardado en este dispositivo. Si quieres pasarlo a otro celular o instalar Dilo como app, ve a Mi cuenta.'}</p>
+      <button class="btn" id="mgoacc">${sbOn ? 'Guardar mi progreso ahora' : 'Ver código / Instalar app'}</button>
       <button class="lnk" id="mskip">Seguir practicando sin cuenta</button>
     </div></div>`;
   }
@@ -208,6 +248,7 @@
       const cur = document.documentElement.dataset.theme || (window.matchMedia && window.matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
       S.theme = cur === 'dark' ? 'light' : 'dark'; applyTheme(); STORE.save(S); renderTab();
     };
+    const gl = $('#goLigas'); if (gl) gl.onclick = () => { curTab = 'ligas'; renderTab(); };
     const acc = $('#acc'); if (acc) acc.onclick = account;
     const gpa = $('#goProAd'); if (gpa) gpa.onclick = account;
     document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { curTab = b.dataset.tab; renderTab(); });
@@ -258,10 +299,10 @@
         </div>
         ${mode === 'neural'
           ? `<div class="vgrid">${neuralList.map((v) => `<div class="vcard ${vi.primaryId === v.id ? 'on' : ''}" data-vid="${esc(v.id)}" role="button" tabindex="0">
-              <div class="vtop"><b>${v.gender === 'F' ? '👩' : '👨'} ${esc(v.name)}</b><span class="vplay" data-vplay="${esc(v.id)}">▶ Probar</span></div>
+              <div class="vtop"><b>${v.gender === 'F' ? '👩' : '👨'} ${esc(v.name)}</b><span class="vplay">▶ Probar</span></div>
               <small>${esc(v.style)}</small>
             </div>`).join('')}</div>
-            <div class="tip" style="margin:2px 0">🎭 En historias y diálogos alternamos <b>${esc(vi.primaryName)}</b> y <b>${esc(vi.partnerName)}</b> automáticamente.${isFile ? ' (En archivo local usa la voz de tu dispositivo; en web usa Neural HD).' : ''}</div>`
+            <div class="tip" style="margin:2px 0">🎭 En historias y diálogos alternamos <b>${esc(vi.primaryName)}</b> y <b>${esc(vi.partnerName)}</b> automáticamente.${isFile ? ' (En archivo local usa tu dispositivo; en web usa Neural HD).' : ''}</div>`
           : `<div>
               <small style="display:block;margin-bottom:6px;color:var(--mut)">Funciona sin internet usando las voces instaladas en tu teléfono o PC:</small>
               <select class="in" id="devVoiceSel" aria-label="Voz del dispositivo">
@@ -320,94 +361,198 @@
     drawModal();
   }
 
+  function renderOnboarding() {
+    cleanup();
+    let step = 1, startChoice = 'zero';
+    const draw = () => {
+      app.innerHTML = `<div class="onb-wrap">
+        <div class="onb-head">
+          ${ART.mascot(step === 3 ? 'celebrate' : 'happy', 84)}
+          <div class="logo" style="font-size:2rem;justify-content:center">dilo<span class="logo-dot"></span></div>
+          <small style="color:var(--mut)">Paso ${step} de 3 · Método políglota paso a paso</small>
+        </div>
+        <div class="card">
+          ${step === 1 ? `
+            <b style="font-size:1.12rem">¿Qué idioma quieres dominar primero?</b>
+            ${['en', 'pt', 'fr'].filter((k) => DATA[k]).map((k) => `<button class="onb-opt ${S.lang === k ? 'on' : ''}" data-ol="${k}"><span style="font-size:1.5rem">${DATA[k].flag}</span><span><b>${esc(DATA[k].n)}</b><small style="display:block;color:var(--mut)">${k === 'en' ? 'A1 a B2 · Trabajo y cultura' : 'A1 a A2 · Rutina y viajes'}</small></span></button>`).join('')}
+            <button class="btn" id="onbNext">Continuar</button>` : ''}
+          ${step === 2 ? `
+            <b style="font-size:1.12rem">¿Cuál es tu punto de partida en ${esc(L().n)}?</b>
+            <button class="onb-opt ${startChoice === 'zero' ? 'on' : ''}" data-os="zero"><span style="font-size:1.45rem">🌱</span><span><b>Empiezo desde cero (Nivel A1)</b><small style="display:block;color:var(--mut)">Avanzas paso a paso desde la Lección 1 sin abrumarte.</small></span></button>
+            <button class="onb-opt ${startChoice === 'test' ? 'on' : ''}" data-os="test"><span style="font-size:1.45rem">🎯</span><span><b>Ya sé algo · Hacer prueba rápida</b><small style="display:block;color:var(--mut)">Desbloquea de una vez hasta tu nivel real (A2, B1 o B2).</small></span></button>
+            <div class="seg"><button class="btn sec" id="onbBack">Atrás</button><button class="btn" id="onbNext">Continuar</button></div>` : ''}
+          ${step === 3 ? `
+            <b style="font-size:1.12rem">¿Cuánto tiempo diario puedes dedicar?</b>
+            ${[[5, '☕ 5 min/día', 'Micro-hábito suave'], [15, '🔥 15 min/día', 'Recomendado para avanzar sólido'], [30, '🚀 30 min/día', 'Progreso acelerado']].map(([m, t, sub]) => `<button class="onb-opt ${(S.goalMin || 15) === m ? 'on' : ''}" data-og="${m}"><span style="font-size:1.2rem;font-weight:800">${t}</span><small style="color:var(--mut);margin-left:auto">${sub}</small></button>`).join('')}
+            <div class="seg"><button class="btn sec" id="onbBack">Atrás</button><button class="btn ok" id="onbGo">${startChoice === 'test' ? 'Hacer prueba rápida' : 'Empezar Lección 1'}</button></div>` : ''}
+        </div>
+        <button class="lnk" id="onbSkip" style="align-self:center">Saltar introducción</button>
+      </div>`;
+
+      app.querySelectorAll('[data-ol]').forEach((b) => b.onclick = () => { S.lang = b.dataset.ol; STORE.save(S); draw(); });
+      app.querySelectorAll('[data-os]').forEach((b) => b.onclick = () => { startChoice = b.dataset.os; draw(); });
+      app.querySelectorAll('[data-og]').forEach((b) => b.onclick = () => { S.goalMin = +b.dataset.og; STORE.save(S); draw(); });
+      if ($('#onbBack')) $('#onbBack').onclick = () => { step = Math.max(1, step - 1); draw(); };
+      if ($('#onbNext')) $('#onbNext').onclick = () => { step = Math.min(3, step + 1); draw(); };
+      if ($('#onbSkip')) $('#onbSkip').onclick = () => { S.onboarded = true; STORE.save(S); renderTab(); };
+      if ($('#onbGo')) $('#onbGo').onclick = () => {
+        S.onboarded = true;
+        STORE.save(S);
+        if (startChoice === 'test') return test();
+        const flow = PROG.getUnitFlow(S, S.lang, L());
+        const firstL = flow[0]?.lessons?.[0];
+        if (firstL) return run(firstL.w, firstL.id);
+        renderTab();
+      };
+    };
+    draw();
+  }
+
   function renderTab() {
     cleanup();
     syncDayState();
+    if (!S.onboarded) return renderOnboarding();
     if (curTab === 'hoy') home();
     else if (curTab === 'input') tabInput();
     else if (curTab === 'hablar') tabHablar();
-    else if (curTab === 'escenas') tabEscenas();
+    else if (curTab === 'ligas') tabLigas();
     else tabPuente();
-  }
-
-  function recommendedStory() {
-    const R = S.lang === 'en' ? (S.route || 'w') : '*';
-    const lv = S.level ? LVU[S.level] : 'A1';
-    const pool = (L().stories || []).filter((s) => s.r === '*' || s.r === R);
-    return pool.find((s) => !S.done[s.id] && s.lv === lv) || pool.find((s) => !S.done[s.id]) || pool[0];
-  }
-  function nextLesson() {
-    const R = S.lang === 'en' ? (S.route || 'w') : '*';
-    const ls = L().units.filter((u) => u.r === '*' || u.r === R).flatMap((u) => u.ls);
-    return ls.find((l) => !S.done[l.id]) || ls[0];
   }
 
   function home() {
     curTab = 'hoy';
     const langObj = L();
+    const flow = PROG.getUnitFlow(S, S.lang, langObj);
+    const allFlowLessons = flow.flatMap((u) => u.lessons);
+    const currentLesson = allFlowLessons.find((l) => l.isCurrent) || allFlowLessons.find((l) => l.unlocked && !l.done) || allFlowLessons[0];
+    const unlockedCefr = PROG.getUnlockedCefr(S, S.lang, langObj);
+    const pl = PROG.playerLevel(S);
     const ne = ALL().filter((w) => (S.srs[w[0]] || {}).n > 0 && S.srs[w[0]].b < 3).length;
-    const R = S.lang === 'en' ? (S.route || 'w') : '*';
-    const us = langObj.units.filter((u) => u.r === '*' || u.r === R);
-    const targetLv = S.level ? LVU[S.level] : '';
     const dn = due().length, gMin = S.goalMin || 15, dmin = S.dmin || 0, pct = Math.min(100, Math.round(dmin / gMin * 100));
     const sd = streakDisplay(), motiv = MOTIV[(new Date().getDate()) % MOTIV.length];
-    const recSt = recommendedStory(), nxtL = nextLesson();
+    const R = S.lang === 'en' ? (S.route || 'w') : '*';
+    const vi = AUDIO.getSelectedVoiceInfo(langTag(), S);
 
     app.innerHTML = `${headerHtml()}
     <div class="langs">
       ${['en', 'pt', 'fr'].filter((k) => DATA[k]).map((k) => `<button class="chip ${S.lang === k ? 'on' : ''}" data-lang="${k}">${DATA[k].flag} ${esc(DATA[k].n)}</button>`).join('')}
       <button class="chip" disabled>🇮🇹 Italiano (pronto)</button>
     </div>
-    ${(() => { const vi = AUDIO.getSelectedVoiceInfo(langTag(), S); return `<div class="pillrow">${S.lang === 'en' && langObj.accents ? `<small style="color:var(--mut);align-self:center">Acento:</small>${langObj.accents.map(([code, lbl]) => `<button class="chip ${(S.accent || 'en-US') === code ? 'on' : ''}" data-acc="${code}">${lbl}</button>`).join('')}` : ''}<button class="chip" id="openVoice">🎙️ Voz: ${esc(vi.primaryName)}${vi.isNeural ? ' · HD' : ''}</button></div>`; })()}
-    <div class="goal">
-      <div class="row"><b>⏱️ Tu micro-hábito de hoy</b><button class="chip" id="edhab">${editHabit ? 'Cerrar' : 'Editar rutina'}</button></div>
-      <small style="color:var(--mut)">${esc(S.anchor || '☕ Con el café')} · Meta: ${gMin} min/día · Hoy: ${dmin} min (${S.dxp || 0} XP)</small>
-      <div class="row"><div class="bar"><i style="width:${pct}%"></i></div><span style="font-size:.85rem;font-weight:800">${pct}%</span></div>
-      ${sd.canRescue ? '<div class="tip">🛡️ Tu escudo semanal está listo: practica hoy para salvar tu racha sin culpa.</div>' : ''}
-      ${editHabit ? `<div style="padding-top:6px;border-top:1px solid var(--line)">
-        <small style="display:block;margin-bottom:6px;font-weight:800">Elige tu bloque diario:</small>
-        <div class="pillrow">${[5, 15, 30].map((m) => `<button class="chip ${gMin === m ? 'on' : ''}" data-gm="${m}">${m} min</button>`).join('')}</div>
-        <small style="display:block;margin:8px 0 6px;font-weight:800">Ancla a una rutina que ya haces:</small>
-        <div class="pillrow">${ANCHORS.map((a) => `<button class="chip ${(S.anchor || '☕ Con el café') === a ? 'on' : ''}" data-anc="${esc(a)}">${esc(a)}</button>`).join('')}</div>
-        <div class="pillrow" style="margin-top:8px"><button class="chip" id="icsbtn">📅 Agendar en mi calendario (.ics)</button><button class="chip" id="notbtn">🔔 Activar aviso</button></div>
-      </div>` : ''}
-      <small style="font-weight:800;margin-top:4px">Receta políglota de hoy (3 pasos):</small>
-      <div class="recipe">
-        <button class="rcp ${S.hab.i ? 'ok' : ''}" id="rcp_i"><b>${S.hab.i ? '✅' : '🎧'} 1. Input</b><span>${recSt ? esc(recSt.t.slice(0, 22)) : 'Historia i+1'}</span></button>
-        <button class="rcp ${S.hab.v ? 'ok' : ''}" id="rcp_v"><b>${S.hab.v ? '✅' : '🧠'} 2. Vocab</b><span>${dn ? dn + ' por repasar' : esc(nxtL.t.slice(0, 22))}</span></button>
-        <button class="rcp ${S.hab.o ? 'ok' : ''}" id="rcp_o"><b>${S.hab.o ? '✅' : '🗣️'} 3. Hablar</b><span>Shadowing o voz</span></button>
+    <div class="pillrow">
+      ${S.lang === 'en' && langObj.accents ? langObj.accents.map(([code, lbl]) => `<button class="chip ${(S.accent || 'en-US') === code ? 'on' : ''}" data-acc="${code}">${lbl}</button>`).join('') : ''}
+      <button class="chip" id="openVoice">🎙️ Voz: ${esc(vi.primaryName)}${vi.isNeural ? ' · HD' : ''}</button>
+      <span class="badge lv">Nivel ${esc(unlockedCefr)}</span>
+    </div>
+
+    <div class="hero-card">
+      <div class="hero-top">
+        <div class="hero-mascot">${ART.mascot(dn ? 'think' : 'happy', 62)}</div>
+        <div style="flex:1;min-width:0">
+          <div class="hero-kicker">Nivel ${pl.level} · Tu siguiente paso</div>
+          <div class="hero-title">${dn ? `Repasa ${dn} ${dn === 1 ? 'frase' : 'frases'} clave` : esc(currentLesson ? currentLesson.t : 'Sigue practicando')}</div>
+          <div class="hero-sub">${esc(S.anchor || '☕ Con el café')} · Hoy: ${dmin}/${gMin} min (${S.dxp || 0} XP)</div>
+        </div>
       </div>
-      <div class="tip">💬 ${esc(motiv)}</div>
+      <div class="row"><div class="bar"><i style="width:${pct}%"></i></div><span style="font-size:.82rem;font-weight:800">${pct}%</span></div>
+      ${sd.canRescue ? '<div class="tip">🛡️ Escudo semanal listo: practica hoy para salvar tu racha.</div>' : ''}
+      <button class="btn" id="heroGo">${ART.icon('play', 18)} ${dn ? `Repasar ahora (${Math.min(dn, 8)} frases)` : currentLesson ? `Empezar: ${esc(currentLesson.t)}` : 'Practicar'}</button>
+      <div class="pillrow" style="justify-content:space-between">
+        <button class="chip" id="edhab">${editHabit ? 'Cerrar rutina' : '⏱️ Rutina'}</button>
+        <button class="chip" id="tst">🎯 ${S.level ? 'Nivel: ' + esc(S.level) : 'Test nivel'}</button>
+        ${ne ? `<button class="chip" id="nbk">📒 Errores (${ne})</button>` : '<button class="chip" id="goTalk">🎙️ Pronunciación</button>'}
+      </div>
+      ${editHabit ? `<div style="padding-top:8px;border-top:1px solid var(--line)">
+        <small style="display:block;margin-bottom:6px;font-weight:800">Meta diaria y ancla:</small>
+        <div class="pillrow">${[5, 15, 30].map((m) => `<button class="chip ${gMin === m ? 'on' : ''}" data-gm="${m}">${m} min</button>`).join('')}</div>
+        <div class="pillrow">${ANCHORS.map((a) => `<button class="chip ${(S.anchor || '☕ Con el café') === a ? 'on' : ''}" data-anc="${esc(a)}">${esc(a)}</button>`).join('')}</div>
+        <div class="pillrow" style="margin-top:6px"><button class="chip" id="icsbtn">📅 Calendario (.ics)</button><button class="chip" id="notbtn">🔔 Aviso</button></div>
+        <div class="tip" style="margin-top:6px">💬 ${esc(motiv)}</div>
+      </div>` : ''}
     </div>
-    ${S.lang === 'en' ? `<div class='routes'><button class='rt ${R === 'w' ? 'on' : ''}' data-r='w'><b>💼 Vida y trabajo</b><small>Viajes, trabajo, trámites y B2</small></button><button class='rt ${R === 'c' ? 'on' : ''}' data-r='c'><b>🎧 Cultura y redes</b><small>Series, slang, redes y debates</small></button></div>` : ''}
-    <div class="seg">
-      <button class="btn sec sm" style="width:100%" id="tst">🎯 ${S.level ? 'Nivel: ' + esc(S.level) : 'Test de nivel'}</button>
-      <button class="btn sec sm" style="width:100%" id="survBtn">🆘 Kit Top 30 semana 1</button>
-    </div>
-    ${ne ? `<button class='les' id='nbk'><span class='ic'>📒</span><span><b>Mi cuaderno de errores</b><small>${ne} ${ne > 1 ? 'frases' : 'frase'} con su puente en español</small></span><span>▶</span></button>` : ''}
-    ${dn ? `<button class="btn alt" id="rv">🔁 Repasar ${dn} ${dn > 1 ? 'frases' : 'frase'} antes de olvidarlas</button>` : ''}
-    ${us.map((u) => `<h2><span>${esc(u.t)}</span><span><span class="badge lv">${esc(u.lv)}</span> <span class="badge">${esc(u.freq)}</span>${u.lv === targetLv ? ' <span class="badge">⭐ Tu nivel</span>' : ''}</span></h2>` + u.ls.map((l) => `<button class="les" data-id="${l.id}"><span class="ic">${l.i}</span><span><b>${esc(l.t)}</b><small>${l.w.length} frases de alta frecuencia</small></span><span>${S.done[l.id] ? '✅' : '▶'}</span></button>`).join('')).join('')}
+
+    ${S.lang === 'en' ? `<div class="routes"><button class="rt ${R === 'w' ? 'on' : ''}" data-r="w"><b>💼 Vida y trabajo</b><small>Viajes, oficina y B2</small></button><button class="rt ${R === 'c' ? 'on' : ''}" data-r="c"><b>🎧 Cultura y redes</b><small>Series, slang y charlas</small></button></div>` : ''}
+    ${pathNotice ? `<div class="hintbox" id="pathNotice">${esc(pathNotice)}</div>` : ''}
+
+    ${flow.map((u) => `
+      <section class="stage-card">
+        <div class="stage-banner lv-${esc(u.lv)} ${u.unlocked ? '' : 'locked'}">
+          <div>
+            <div class="stage-meta">${esc(u.lv)} · ${esc(u.freq)} ${u.bossDone ? '· 👑 Unidad dominada' : ''}</div>
+            <div class="stage-title">${esc(u.t)}</div>
+          </div>
+          <span class="stage-count">${u.completedCount}/${u.totalCount}</span>
+        </div>
+        ${u.canSkip ? `<div class="skip-box"><div><b>🗝️ ¿Ya dominas nivel ${esc(u.skipTargetLv)}?</b><small style="display:block;color:var(--mut)">Haz una prueba corta para desbloquearlo de inmediato.</small></div><button class="btn sm" data-skip="${esc(u.skipTargetLv)}">Saltar</button></div>` : ''}
+        <div class="path-wrap">
+          ${u.lessons.map((l, idx) => {
+            const off = ['', 'off-r', '', 'off-l'][idx % 4];
+            const cls = l.isCurrent ? 'cur' : l.done ? 'done' : l.unlocked ? 'open' : 'lock';
+            return `<div class="pnode-row ${off}">
+              ${l.isCurrent ? '<span class="pnode-tag">EMPEZAR</span>' : ''}
+              <button class="pnode ${cls}" data-node="${l.id}" data-ul="${l.unlocked ? 1 : 0}" aria-label="${esc(l.t)}">
+                ${l.unlocked ? l.i : ART.icon('lock', 24)}
+              </button>
+              <div class="pnode-lbl">${esc(l.t)}</div>
+              ${l.done ? ART.stars(l.stars, 3, 14) : `<div class="pnode-sub">${l.unlocked ? l.w.length + ' frases' : 'Bloqueada'}</div>`}
+            </div>`;
+          }).join('')}
+          <div class="pnode-row">
+            <button class="pnode boss ${u.bossDone ? 'done' : u.bossUnlocked ? 'cur' : 'lock'}" data-boss="${u.unitIdx}" data-ul="${u.bossUnlocked ? 1 : 0}" aria-label="Reto de unidad">
+              ${ART.icon(u.bossUnlocked || u.bossDone ? 'crown' : 'lock', 26)}
+            </button>
+            <div class="pnode-lbl">Reto de unidad</div>
+            <div class="pnode-sub">${u.bossDone ? '¡Corona ganada!' : u.bossUnlocked ? 'Desbloquea siguiente unidad' : 'Completa todas las lecciones'}</div>
+          </div>
+        </div>
+      </section>
+    `).join('')}
+
     ${adHtml()}${navHtml()}${modalHtml()}`;
 
     bindChrome();
     app.onclick = (e) => {
       if (e.target.closest('#openVoice')) return openVoiceModal();
-      const lg = e.target.closest('[data-lang]'); if (lg) { S.lang = lg.dataset.lang; shadowPackId = ''; vlogPromptId = ''; STORE.save(S); return home(); }
+      const lg = e.target.closest('[data-lang]'); if (lg) { S.lang = lg.dataset.lang; shadowPackId = ''; vlogPromptId = ''; pathNotice = ''; STORE.save(S); return home(); }
       const ac = e.target.closest('[data-acc]'); if (ac) { S.accent = ac.dataset.acc; STORE.save(S); return home(); }
-      const b = e.target.closest('.les[data-id]'); if (b) { const l = L().units.flatMap((u) => u.ls).find((x) => x.id === b.dataset.id); if (l) run(l.w, l.id); return; }
-      if (e.target.closest('#rv')) return run(sh(due()).slice(0, 8), null);
+      if (e.target.closest('#heroGo')) {
+        if (dn) return run(sh(due()).slice(0, 8), null);
+        if (currentLesson) return run(currentLesson.w, currentLesson.id);
+      }
+      const skipB = e.target.closest('[data-skip]');
+      if (skipB) {
+        const lv = skipB.dataset.skip;
+        return runSpecial(PROG.buildSkipTest(L(), lv), { type: 'skip', targetLv: lv });
+      }
+      const node = e.target.closest('[data-node]');
+      if (node) {
+        if (node.dataset.ul !== '1') {
+          pathNotice = '🔒 Completa la lección anterior (o usa el botón "Saltar" del nivel) para desbloquear esta lección.';
+          return home();
+        }
+        pathNotice = '';
+        const l = allFlowLessons.find((x) => x.id === node.dataset.node);
+        if (l) return run(l.w, l.id);
+      }
+      const bossB = e.target.closest('[data-boss]');
+      if (bossB) {
+        const u = flow[+bossB.dataset.boss];
+        if (!u) return;
+        if (bossB.dataset.ul !== '1' && !u.bossDone) {
+          pathNotice = '👑 Completa todas las lecciones de esta unidad para abrir el Reto de Unidad.';
+          return home();
+        }
+        pathNotice = '';
+        return runSpecial(PROG.buildUnitBoss(u), { type: 'boss', unit: u });
+      }
       if (e.target.closest('#tst')) return test();
-      if (e.target.closest('#survBtn')) { curTab = 'puente'; bridgeSec = 'surv'; return renderTab(); }
       if (e.target.closest('#nbk')) return notebook();
+      if (e.target.closest('#goTalk')) { curTab = 'hablar'; speakMode = 'shadow'; return renderTab(); }
       if (e.target.closest('#edhab')) { editHabit = !editHabit; return home(); }
       if (e.target.closest('#icsbtn')) { REM.downloadIcs(S.anchor, S.goalMin); ANALYTICS.track('ics_downloaded', { anchor: S.anchor }); return; }
       if (e.target.closest('#notbtn')) { REM.requestBrowserNotif(); return; }
       const gm = e.target.closest('[data-gm]'); if (gm) { S.goalMin = +gm.dataset.gm; STORE.save(S); return home(); }
       const anc = e.target.closest('[data-anc]'); if (anc) { S.anchor = anc.dataset.anc; STORE.save(S); return home(); }
-      if (e.target.closest('#rcp_i') && recSt) return story(recSt.id);
-      if (e.target.closest('#rcp_v')) return dn ? run(sh(due()).slice(0, 8), null) : run(nxtL.w, nxtL.id);
-      if (e.target.closest('#rcp_o')) { curTab = 'hablar'; return renderTab(); }
-      const rt = e.target.closest('[data-r]'); if (rt) { S.route = rt.dataset.r; STORE.save(S); return home(); }
+      const rt = e.target.closest('[data-r]'); if (rt) { S.route = rt.dataset.r; pathNotice = ''; STORE.save(S); return home(); }
     };
   }
 
@@ -425,7 +570,7 @@
     return { t, w, bank: sh([...ws, ...ex]) };
   }
 
-  let Q, qi, okN, id, sel, pick, phase, matchSt;
+  let Q, qi, okN, firstTryOk, initialCount, id, sessionMeta, sel, pick, phase, matchSt;
   function run(ws, lid) {
     if (!ws || !ws.length) return renderTab();
     cleanup(); startSessionTimer();
@@ -436,25 +581,51 @@
       Q.splice(Math.min(2, Q.length), 0, { t: 'match', pairs, w: pairs[0] });
     }
     Q = Q.concat(sh(ws).slice(0, 2).map((w) => ({ t: 'spk', w })));
-    qi = 0; okN = 0; id = lid; ex();
+    qi = 0; okN = 0; firstTryOk = 0; initialCount = Q.length; id = lid; sessionMeta = null; ex();
+  }
+
+  function runSpecial(items, meta) {
+    if (!items || !items.length) return renderTab();
+    cleanup(); startSessionTimer();
+    const pool = ALL();
+    Q = items.map(({ w, fmt: f }) => (f === 'spk' ? { t: 'spk', w } : mk(w, f, pool)));
+    qi = 0; okN = 0; firstTryOk = 0; initialCount = Q.length; id = null; sessionMeta = meta; ex();
   }
 
   function ex() {
-    const q = Q[qi]; if (!q) return end('v', '¡Lección completada!');
+    const q = Q[qi];
+    if (!q) {
+      const accPct = Math.round((firstTryOk / Math.max(1, initialCount)) * 100);
+      if (sessionMeta?.type === 'skip') {
+        const passed = accPct >= 75;
+        return end('v', passed ? `¡Nivel ${sessionMeta.targetLv} desbloqueado!` : 'Casi lo logras', accPct);
+      }
+      if (sessionMeta?.type === 'boss') {
+        const passed = accPct >= 70;
+        return end('v', passed ? '¡Unidad dominada!' : 'Repasa un poco más', accPct);
+      }
+      return end('v', '¡Lección completada!', accPct);
+    }
     sel = null; pick = []; phase = 'check'; const w = q.w;
     if (q.t === 'match') {
-      matchSt = { left: sh(q.pairs.map((p, i) => ({ id: i, txt: p[0], w: p }))), right: sh(q.pairs.map((p, i) => ({ id: i, txt: p[1], w: p }))), done: new Set(), selL: null, selR: null };
+      matchSt = { left: sh(q.pairs.map((p, i) => ({ id: i, txt: p[0], w: p }))), right: sh(q.pairs.map((p, i) => ({ id: i, txt: p[1], w: p }))), done: new Set(), selL: null, selR: null, hadErr: false };
       return drawMatch(q);
     }
+    const headerTitle = sessionMeta?.type === 'skip'
+      ? `🗝️ Prueba rápida · Nivel ${sessionMeta.targetLv}`
+      : sessionMeta?.type === 'boss'
+        ? '👑 Reto de Unidad'
+        : '';
+
     const body = {
       fill: `<p class='ask'>Completa la frase</p><p class='es'>${esc(w[1])}</p><b class='big'>${esc(q.txt)}</b>${q.opts.map((o) => `<button class='opt' data-v='${esc(o)}'>${esc(o)}</button>`).join('')}`,
       mc: `<p class="ask">Elige la traducción</p><div class="say"><button id="pl" aria-label="Escuchar">🔊</button><b class="big">${esc(w[0])}</b></div>${q.opts.map((o) => `<button class="opt" data-v="${esc(o)}">${esc(o)}</button>`).join('')}`,
       arr: `<p class="ask">Ármalo en ${esc(L().n)}</p><p class="big">${esc(w[1])}</p><div class="ans" id="ans"></div><div class="bank" id="bank"></div>`,
       lis: `<p class="ask">Arma lo que escuchas</p><div class="say"><button id="pl" aria-label="Escuchar">🔊</button><button class="chip" id="slow">🐢 Más lento</button></div><div class="ans" id="ans"></div><div class="bank" id="bank"></div>`,
-      spk: `<p class="ask">Di esta frase en voz alta</p><span class="big">${esc(w[0])}</span><p class="es">${esc(w[1])}</p><div class="say"><button id="pl" aria-label="Escuchar">🔊</button><button class="chip" id="slow">🐢 Lento</button></div><button class="btn" id="mic">🎤 Hablar</button><p class="es" style="text-align:center">Tolerancia al error: dilo con ritmo natural sin miedo a equivocarte.</p><button class="lnk" id="sk">No puedo hablar ahora</button>`
+      spk: `<p class="ask">Di esta frase en voz alta</p><span class="big">${esc(w[0])}</span><p class="es">${esc(w[1])}</p><div class="say"><button id="pl" aria-label="Escuchar">🔊</button><button class="chip" id="slow">🐢 Lento</button></div><button class="btn" id="mic">🎤 Hablar y analizar pronunciación</button><div id="spkWave"></div><div id="liveTxt" class="live-asr"></div><div id="pronBox"></div><button class="lnk" id="sk">No puedo hablar ahora</button>`
     }[q.t];
 
-    app.innerHTML = `<div class="top"><button class="x" id="qx" aria-label="Salir">✕</button><div class="bar"><i style="width:${qi / Q.length * 100}%"></i></div></div><div class="ex">${body}</div><div class="fb" id="fb"><div id="ft"></div><button class="btn" id="go" ${q.t === 'spk' ? 'hidden' : 'disabled'}>Comprobar</button></div>`;
+    app.innerHTML = `<div class="top"><button class="x" id="qx" aria-label="Salir">✕</button><div class="bar"><i style="width:${qi / Q.length * 100}%"></i></div></div>${headerTitle ? `<small class="badge lv" style="margin-bottom:6px">${esc(headerTitle)}</small>` : ''}<div class="ex">${body}</div><div class="fb" id="fb"><div id="ft"></div><button class="btn" id="go" ${q.t === 'spk' ? 'hidden' : 'disabled'}>Comprobar</button></div>`;
     if (q.t === 'lis') setTO(() => speak(w[0]), 300);
     if (q.bank) chips(q);
     $('#qx').onclick = renderTab;
@@ -472,14 +643,57 @@
     };
     if (q.t === 'spk') {
       $('#sk').onclick = () => { qi++; ex(); };
-      $('#mic').onclick = () => {
-        if (!SR) { $('#ft').textContent = 'Tu navegador no tiene reconocimiento de voz aquí. Usa Chrome o practica en Shadowing.'; return; }
-        const r = new SR(); activeSR = r; r.lang = langTag();
-        r.onresult = (e) => { const t = e.results[0][0].transcript; fin(sim(t, w[0]) >= 0.65, 'Entendimos: “' + t + '”'); };
-        r.onerror = () => { $('#mic').textContent = '🎤 No te escuchamos, intenta otra vez'; };
-        r.onend = () => { activeSR = null; if (phase === 'check' && $('#mic')) $('#mic').textContent = '🎤 Hablar'; };
-        $('#mic').textContent = 'Escuchando…'; try { r.start(); } catch {}
+      const startSpk = () => {
+        if (!SR) { $('#ft').textContent = 'Tu navegador no tiene reconocimiento de voz aquí. Usa Chrome o practica en Hablar → Shadowing.'; return; }
+        const r = new SR(); activeSR = r; r.lang = langTag(); r.maxAlternatives = 3; r.interimResults = true;
+        let finalAlts = [], lastInterim = '', handled = false;
+        const wBox = $('#spkWave');
+        if (wBox) wBox.innerHTML = '<div class="wave"><i></i><i></i><i></i><i></i><i></i></div>';
+        const iv = setIV(() => {
+          wBox?.querySelectorAll('.wave i').forEach((bar) => { bar.style.height = (25 + Math.random() * 75) + '%'; });
+        }, 140);
+
+        const process = () => {
+          if (handled) return;
+          clearInterval(iv); intervals.delete(iv);
+          if (wBox) wBox.innerHTML = '';
+          const alts = finalAlts.length ? finalAlts : (lastInterim ? [lastInterim] : []);
+          if (!alts.length) return;
+          handled = true;
+          const res = renderPronResult(w[0], alts, $('#pronBox'), S.lang);
+          recordPronScore(res.score);
+          fin(res.score >= 65, `${res.grade} (${res.score}%)`);
+          const fb = $('#fb');
+          if (fb && !$('#spkRetry')) {
+            const rb = document.createElement('button');
+            rb.className = 'btn sec sm';
+            rb.id = 'spkRetry';
+            rb.style.marginTop = '8px';
+            rb.textContent = '🔁 Reintentar frase';
+            rb.onclick = () => { phase = 'check'; rb.remove(); $('#go').hidden = true; fb.className = 'fb'; $('#ft').textContent = ''; startSpk(); };
+            fb.appendChild(rb);
+          }
+        };
+
+        r.onresult = (e) => {
+          const r0 = e.results[e.results.length - 1];
+          lastInterim = r0[0]?.transcript || '';
+          if ($('#liveTxt')) $('#liveTxt').textContent = lastInterim ? `“${lastInterim}”` : '';
+          if (r0.isFinal) {
+            finalAlts = [...r0].map((a) => a.transcript);
+            process();
+          }
+        };
+        r.onerror = () => { clearInterval(iv); intervals.delete(iv); if (wBox) wBox.innerHTML = ''; if ($('#mic')) $('#mic').textContent = '🎤 No te escuchamos, intenta otra vez'; };
+        r.onend = () => {
+          activeSR = null;
+          if (!handled) process();
+          if (phase === 'check' && $('#mic')) $('#mic').textContent = '🎤 Hablar y analizar pronunciación';
+        };
+        $('#mic').textContent = '🎙️ Escuchando... di la frase';
+        try { r.start(); } catch {}
       };
+      $('#mic').onclick = startSpk;
     }
   }
 
@@ -493,11 +707,13 @@
         const item = q.pairs[m.selL]; rec(item, true, 'match'); speak(item[0]);
         m.done.add(m.selL); m.selL = null; m.selR = null;
         if (m.done.size === q.pairs.length) {
-          okN++; drawMatch(q); $('#fb').className = 'fb ok'; $('#ft').innerHTML = '<b>¡Excelente!</b> Conectaste las 4 parejas por significado.';
+          okN++; if (!m.hadErr) firstTryOk++;
+          drawMatch(q); $('#fb').className = 'fb ok'; $('#ft').innerHTML = '<b>¡Excelente!</b> Conectaste las 4 parejas por significado.';
           const g = $('#go'); g.disabled = false; g.onclick = () => { qi++; ex(); }; return;
         }
         drawMatch(q);
       } else {
+        m.hadErr = true;
         rec(q.pairs[m.selL], false, 'match');
         const lb = $(`[data-ml="${m.selL}"]`), rb = $(`[data-mr="${m.selR}"]`);
         if (lb) lb.classList.add('err'); if (rb) rb.classList.add('err');
@@ -520,20 +736,86 @@
 
   function fin(ok, extra = '') {
     const q = Q[qi], w = q.w; phase = 'next'; rec(w, ok, q.t);
-    if (ok) okN++; else if (!q.retry) Q.push({ ...q, retry: 1, bank: q.bank && sh(q.bank) });
+    if (ok) {
+      okN++;
+      if (!q.retry) firstTryOk++;
+    } else if (!q.retry) {
+      Q.push({ ...q, retry: 1, bank: q.bank && sh(q.bank) });
+    }
     const fb = $('#fb'); fb.className = 'fb ' + (ok ? 'ok' : 'no');
     const bridge = w[2] ? `<br>🌉 ${esc(w[2])}` : (!ok ? '<br>La volverás a ver al final para fijarla.' : '');
     $('#ft').innerHTML = (ok ? '<b>¡Bien!</b> ' + (q.t === 'arr' ? '' : esc(w[1])) : `<b>Respuesta correcta:</b> ${esc(q.t === 'mc' ? w[1] : w[0])}`) + (extra ? `<br>${esc(extra)}` : '') + bridge;
     const g = $('#go'); g.hidden = false; g.disabled = false; g.textContent = 'Continuar'; g.focus();
   }
 
-  function end(customHab = 'v', customTitle = '¡Práctica completa!') {
+  function end(customHab = 'v', customTitle = '¡Práctica completa!', accPct = null) {
     const xp = Math.max(10, okN * 10);
-    if (id) S.done[id] = 1;
+    let earnedStars = 0, unlockedMsg = '', promotedTier = null;
+
+    if (sessionMeta?.type === 'skip') {
+      if ((accPct ?? 0) >= 75) {
+        const curLv = S.unlockedLv?.[S.lang] || 'A1';
+        if (PROG.cefrIdx(sessionMeta.targetLv) > PROG.cefrIdx(curLv)) {
+          S.unlockedLv = { ...(S.unlockedLv || {}), [S.lang]: sessionMeta.targetLv };
+        }
+        if (!S.level || PROG.cefrIdx(sessionMeta.targetLv) > PROG.cefrIdx(S.level)) S.level = sessionMeta.targetLv;
+        unlockedMsg = `🗝️ ¡Saltaste directo al nivel ${sessionMeta.targetLv}!`;
+        ART.confetti();
+      } else {
+        unlockedMsg = `Obtuviste ${accPct}%. Necesitas al menos 75 % para saltar a ${sessionMeta.targetLv}.`;
+      }
+    } else if (sessionMeta?.type === 'boss') {
+      if ((accPct ?? 0) >= 70) {
+        S.crowns = { ...(S.crowns || {}), [sessionMeta.unit.key]: 1 };
+        S.done[sessionMeta.unit.key] = 1;
+        unlockedMsg = '👑 ¡Ganaste la corona de unidad y desbloqueaste la siguiente etapa!';
+        ART.confetti();
+      } else {
+        unlockedMsg = `Obtuviste ${accPct}%. Sube a 70 % para ganar la corona de unidad.`;
+      }
+    } else if (id) {
+      S.done[id] = 1;
+      if (accPct != null) {
+        earnedStars = PROG.starsForAccuracy(accPct);
+        S.stars = { ...(S.stars || {}), [id]: Math.max(S.stars?.[id] || 0, earnedStars) };
+      }
+    }
+
+    if (accPct != null) {
+      S.accHistory = (S.accHistory || []).concat([accPct]).slice(-30);
+    }
+
     const rescued = awardProgress(xp, customHab);
-    ANALYTICS.track('session_complete', { lang: S.lang, hab: customHab, id: id || 'custom', xp });
-    const gMin = S.goalMin || 15;
-    app.innerHTML = `<div class="end"><div style="font-size:4rem">🎉</div><h1>${esc(customTitle)}</h1>${rescued ? '<div class="tip">🛡️ ¡Día de rescate usado! Tu racha sigue viva.</div>' : ''}<div class="sum"><div>+${xp}<small>XP</small></div><div>🔥 ${S.streak}<small>días de racha</small></div><div>⏱️ ${S.dmin || 0}/${gMin}<small>min hoy</small></div></div>${(S.dmin || 0) >= gMin ? '<p>¡Cumpliste tu bloque diario de tiempo!</p>' : `<p>Te faltan ${Math.max(0, gMin - (S.dmin || 0))} min para tu bloque de hoy.</p>`}<button class="btn" id="hm">Continuar</button>${adHtml()}</div>${modalHtml()}`;
+    const sk = LEAGUES.computeSkill(S, L());
+    if (sk.tierIndex > LEAGUES.tierRank(S.bestLeague || 'bronze')) {
+      S.bestLeague = sk.tier.id;
+      STORE.save(S);
+      promotedTier = sk.tier;
+      ART.confetti();
+    }
+    LEAGUES.syncProfile(S, L());
+    ANALYTICS.track('session_complete', { lang: S.lang, hab: customHab, id: id || 'custom', xp, accPct });
+
+    const gMin = S.goalMin || 15, pl = PROG.playerLevel(S);
+    app.innerHTML = `<div class="end">
+      ${ART.mascot('celebrate', 88)}
+      <h1>${esc(customTitle)}</h1>
+      ${earnedStars ? `<div style="margin:6px 0">${ART.stars(earnedStars, 3, 28)}</div>` : ''}
+      ${promotedTier ? `<div class="card" style="border-color:var(--b);align-items:center">${ART.leagueBadge(promotedTier.id, 52)}<b>🏆 ¡Subiste a Liga ${esc(promotedTier.name)}!</b><small style="color:var(--mut)">Tu nivel de dominio subió a ${sk.score} pts.</small></div>` : ''}
+      ${unlockedMsg ? `<div class="tip">${esc(unlockedMsg)}</div>` : ''}
+      ${rescued ? '<div class="tip">🛡️ ¡Día de rescate usado! Tu racha sigue viva.</div>' : ''}
+      <div class="sum">
+        <div>+${xp}<small>XP</small></div>
+        <div>🔥 ${S.streak}<small>racha</small></div>
+        <div>${accPct != null ? accPct + '%' : `${S.dmin || 0}/${gMin}m`}<small>${accPct != null ? 'precisión' : 'hoy'}</small></div>
+      </div>
+      <div class="card" style="text-align:left">
+        <div class="row"><b>Nivel ${pl.level}</b><small style="color:var(--mut)">Liga ${esc(sk.tier.name)} (${sk.score} pts)</small></div>
+        <div class="bar"><i style="width:${pl.pct}%"></i></div>
+      </div>
+      <button class="btn" id="hm">Continuar</button>
+      ${adHtml()}
+    </div>${modalHtml()}`;
     $('#hm').onclick = renderTab;
     if ($('#goProAd')) $('#goProAd').onclick = account;
     if (showSaveModal) {
@@ -558,8 +840,15 @@
       let lv = 'Pre-A1';
       const needed = TQ.length <= 6 ? 1 : 2;
       for (const l of ['A1', 'A2', 'B1', 'B2']) { if ((sc[l] || 0) >= needed) lv = l; else break; }
-      S.level = lv; STORE.save(S); ANALYTICS.track('level_test_done', { lang: S.lang, lv });
-      app.innerHTML = `<div class="end"><div style="font-size:4rem">🎯</div><h1>Tu nivel: ${lv}</h1><p>${esc(LVM[lv])}</p><button class="btn" id="hm">Ver mi ruta recomendada</button>${adHtml()}</div>`;
+      S.level = lv;
+      const unlockLv = lv === 'Pre-A1' ? 'A1' : lv;
+      const curU = S.unlockedLv?.[S.lang] || 'A1';
+      if (PROG.cefrIdx(unlockLv) > PROG.cefrIdx(curU)) S.unlockedLv = { ...(S.unlockedLv || {}), [S.lang]: unlockLv };
+      STORE.save(S);
+      LEAGUES.syncProfile(S, L());
+      ANALYTICS.track('level_test_done', { lang: S.lang, lv });
+      ART.confetti();
+      app.innerHTML = `<div class="end">${ART.mascot('celebrate', 86)}<h1>Tu nivel: ${lv}</h1><p>${esc(LVM[lv])}</p><button class="btn" id="hm">Ver mi camino desbloqueado</button>${adHtml()}</div>`;
       $('#hm').onclick = () => { curTab = 'hoy'; renderTab(); };
     };
     show();
@@ -567,19 +856,34 @@
 
   function tabInput() {
     curTab = 'input';
-    const R = S.lang === 'en' ? (S.route || 'w') : '*', i1 = S.level ? LVU[S.level] : 'A1';
+    const R = S.lang === 'en' ? (S.route || 'w') : '*', i1 = PROG.getUnlockedCefr(S, S.lang, L());
     const sts = (L().stories || []).filter((s) => (inputOther || s.r === '*' || s.r === R) && (inputFilter === 'all' || (inputFilter === 'i1' ? s.lv === i1 : s.lv === inputFilter)));
     app.innerHTML = `${headerHtml()}
-    <div class="goal"><b>🎧 Input comprensible (${esc(L().n)})</b><small style="color:var(--mut)">Escucha primero sin leer, luego toca palabras resaltadas para deducir por contexto y al final revisa la traducción.</small></div>
+    <div class="goal"><b>🎧 Input comprensible (${esc(L().n)})</b><small style="color:var(--mut)">Escucha primero sin leer y deduce por contexto. Completa historias para desbloquear las siguientes.</small></div>
     <div class="pillrow">
-      ${[['all', 'Todas'], ['i1', '⭐ i+1 (' + i1 + ')'], ['A1', 'A1'], ['A2', 'A2'], ['B1', 'B1'], ['B2', 'B2']].map(([k, lb]) => `<button class="chip ${inputFilter === k ? 'on' : ''}" data-inf="${k}">${esc(lb)}</button>`).join('')}
+      ${[['all', 'Todas'], ['i1', '⭐ Tu nivel (' + i1 + ')'], ['A1', 'A1'], ['A2', 'A2'], ['B1', 'B1'], ['B2', 'B2']].map(([k, lb]) => `<button class="chip ${inputFilter === k ? 'on' : ''}" data-inf="${k}">${esc(lb)}</button>`).join('')}
       ${S.lang === 'en' ? `<button class="chip ${inputOther ? 'on' : ''}" id="inoth">${inputOther ? 'Todas las rutas' : 'Solo mi ruta'}</button>` : ''}
     </div>
-    ${sts.length ? sts.map((s) => `<button class='les' data-st='${s.id}'><span class='ic'>${s.i}</span><span><b>${esc(s.t)}</b><small>${esc(s.lv)} · ${esc(s.topic)} · ${s.c.length} mensajes</small></span><span>${S.done[s.id] ? '✅' : '▶'}</span></button>`).join('') : '<div class="card"><small>No hay historias en este filtro. Prueba activar "Todas" o "Todas las rutas".</small></div>'}
+    <div id="stMsg" class="es" style="margin:2px 0"></div>
+    ${sts.length ? sts.map((s) => {
+      const unlocked = PROG.isStoryUnlocked(S, S.lang, L(), s, L().stories || []);
+      return `<button class="les ${unlocked ? '' : 'locked'}" data-st="${s.id}" data-ul="${unlocked ? 1 : 0}" data-lv="${esc(s.lv)}">
+        <span class="ic">${unlocked ? s.i : ART.icon('lock', 22)}</span>
+        <span><b>${esc(s.t)}</b><small>${esc(s.lv)} · ${esc(s.topic)} · ${s.c.length} mensajes</small></span>
+        <span>${S.done[s.id] ? '✅' : unlocked ? '▶' : '🔒'}</span>
+      </button>`;
+    }).join('') : '<div class="card"><small>No hay historias en este filtro.</small></div>'}
     ${adHtml()}${navHtml()}${modalHtml()}`;
     bindChrome();
     app.onclick = (e) => {
-      const st = e.target.closest('[data-st]'); if (st) return story(st.dataset.st);
+      const st = e.target.closest('[data-st]');
+      if (st) {
+        if (st.dataset.ul !== '1') {
+          $('#stMsg').textContent = `🔒 Completa historias anteriores o desbloquea nivel ${st.dataset.lv} en Aprender para abrir esta historia.`;
+          return;
+        }
+        return story(st.dataset.st);
+      }
       const f = e.target.closest('[data-inf]'); if (f) { inputFilter = f.dataset.inf; return tabInput(); }
       if (e.target.closest('#inoth')) { inputOther = !inputOther; return tabInput(); }
     };
@@ -599,7 +903,7 @@
     const s = (L().stories || []).find((x) => x.id === sid); if (!s) return renderTab();
     let on = false, phase = 2, k = 0, rate = S.rate || 0.9; const op = new Set();
     const halt = () => { on = false; AUDIO.cancel(); };
-    app.innerHTML = `<div class='top'><button class='x' id='qx' aria-label='Salir'>✕</button><h1 style='font-size:1.25rem'>${s.i} ${esc(s.t)} <span class="badge lv">${esc(s.lv)}</span></h1></div>
+    app.innerHTML = `<div class='top'><button class='x' id='qx' aria-label='Salir'>✕</button><h1 style='font-size:1.2rem'>${s.i} ${esc(s.t)} <span class="badge lv">${esc(s.lv)}</span></h1></div>
     <div class='tools'>
       <button class='chip ${phase === 1 ? 'on' : ''}' data-ph='1'>1. Solo oído</button>
       <button class='chip ${phase === 2 ? 'on' : ''}' data-ph='2'>2. Texto + pistas</button>
@@ -614,7 +918,7 @@
     <div class='chat' id='ch'></div>
     <h2>Frases clave</h2>${s.k.map((p, i) => `<div class='kp'><span><b>${esc(p[0])}</b><br><small>${esc(p[1])}${p[2] ? '<br>🌉 ' + esc(p[2]) : ''}</small></span><button class='chip' data-s='${i}'>Guardar</button></div>`).join('')}
     <div class='seg' style='margin-top:18px'>
-      <button class='btn' id='qz'>Comprobar comprensión</button>
+      <button class='btn' id='qz'>Comprobar</button>
       <button class='btn sec' id='shd'>🗣️ Shadowing aquí</button>
     </div>`;
 
@@ -650,7 +954,7 @@
     $('#qz').onclick = () => {
       halt(); let n = 0, c = 0;
       const nxt = () => {
-        if (n >= s.q.length) { okN = c + 1; id = s.id; return end('i', '¡Historia completada!'); }
+        if (n >= s.q.length) { okN = c + 1; id = s.id; sessionMeta = null; return end('i', '¡Historia completada!', Math.round((c / Math.max(1, s.q.length)) * 100)); }
         const q = s.q[n];
         app.innerHTML = `<div class='top'><button class='x' id='qx' aria-label='Salir'>✕</button><div class='bar'><i style='width:${n / s.q.length * 100}%'></i></div></div><div class='ex'><p class='ask'>${esc(q[0])}</p>${sh(q.slice(1)).map((t) => `<button class='opt' data-v='${esc(t)}'>${esc(t)}</button>`).join('')}</div>`;
         $('#qx').onclick = renderTab;
@@ -677,30 +981,40 @@
   function tabHablar() {
     curTab = 'hablar'; startSessionTimer();
     app.innerHTML = `${headerHtml()}
-    <div class="seg">
-      <button class="btn ${speakMode === 'shadow' ? '' : 'sec'}" id="m_sh">🔁 Estudio de Shadowing</button>
-      <button class="btn ${speakMode === 'vlog' ? '' : 'sec'}" id="m_vl">🎙️ Diario de voz</button>
+    <div class="seg3">
+      <button class="btn sm ${speakMode === 'shadow' ? '' : 'sec'}" id="m_sh">🔁 Pronunciación</button>
+      <button class="btn sm ${speakMode === 'scenes' ? '' : 'sec'}" id="m_sc">🎭 Escenas</button>
+      <button class="btn sm ${speakMode === 'vlog' ? '' : 'sec'}" id="m_vl">🗣️ Diario</button>
     </div>
     <div id="speakBody"></div>
     ${navHtml()}${modalHtml()}`;
     bindChrome();
     $('#m_sh').onclick = () => { stopMedia(); speakMode = 'shadow'; renderTab(); };
+    $('#m_sc').onclick = () => { stopMedia(); speakMode = 'scenes'; renderTab(); };
     $('#m_vl').onclick = () => { stopMedia(); speakMode = 'vlog'; renderTab(); };
-    if (speakMode === 'shadow') renderShadow(); else renderVlog();
+    if (speakMode === 'shadow') renderShadow();
+    else if (speakMode === 'scenes') renderScenesInHablar();
+    else renderVlog();
   }
 
   function renderShadow() {
     const packs = L().shadowPacks || [];
-    if (!shadowPackId) shadowPackId = packs[0]?.id || '';
+    const unlockedPacks = packs.filter((p) => PROG.isShadowUnlocked(S, S.lang, L(), p));
+    if (!shadowPackId || (!shadowPackId.startsWith('story:') && !unlockedPacks.some((p) => p.id === shadowPackId))) {
+      shadowPackId = (unlockedPacks[0] || packs[0])?.id || '';
+    }
     const pack = getShadowPack();
     if (!pack) { $('#speakBody').innerHTML = '<div class="card">No hay packs disponibles.</div>'; return; }
     const it = pack.items[shadowIdx % pack.items.length];
-    let rate = S.rate || 0.9, ecoOn = false, recording = false, transcript = '';
+    let rate = S.rate || 0.9, ecoOn = false, recording = false, srAlts = [], lastInterim = '', lastPron = null;
     const body = $('#speakBody');
     const draw = () => {
       body.innerHTML = `<div class="pillrow">
-        <select class="chip" id="spsel" aria-label="Elegir pack de shadowing">${packs.map((p) => `<option value="${p.id}" ${shadowPackId === p.id ? 'selected' : ''}>${esc(p.lv)} · ${esc(p.t)}</option>`).join('')}</select>
-        <select class="chip" id="stsel" aria-label="Elegir historia para shadowing"><option value="">📖 O desde una historia...</option>${(L().stories || []).map((s) => `<option value="story:${s.id}" ${shadowPackId === 'story:' + s.id ? 'selected' : ''}>${esc(s.lv)} · ${esc(s.t)}</option>`).join('')}</select>
+        <select class="chip" id="spsel" aria-label="Elegir pack de shadowing">${packs.map((p) => {
+          const ul = PROG.isShadowUnlocked(S, S.lang, L(), p);
+          return `<option value="${p.id}" ${shadowPackId === p.id ? 'selected' : ''} ${ul ? '' : 'disabled'}>${ul ? '' : '🔒 '}${esc(p.lv)} · ${esc(p.t)}</option>`;
+        }).join('')}</select>
+        <select class="chip" id="stsel" aria-label="Elegir historia para shadowing"><option value="">📖 O desde una historia...</option>${(L().stories || []).filter((s) => PROG.isStoryUnlocked(S, S.lang, L(), s, L().stories || [])).map((s) => `<option value="story:${s.id}" ${shadowPackId === 'story:' + s.id ? 'selected' : ''}>${esc(s.lv)} · ${esc(s.t)}</option>`).join('')}</select>
       </div>
       <div class="card">
         <div class="row"><b>${esc(pack.t)}</b><span class="badge">${shadowIdx + 1}/${pack.items.length}</span></div>
@@ -710,20 +1024,24 @@
         <div class="tip">💡 ${esc(it.tip)}</div>
         <div class="pillrow">${[0.7, 0.9, 1.0].map((r) => `<button class="chip ${rate === r ? 'on' : ''}" data-sr="${r}">${r}x</button>`).join('')}<button class="chip" id="openVoice">🎙️ Voz</button></div>
         <div class="seg">
-          <button class="btn" id="s_play">▶ Modelo</button>
-          <button class="btn alt" style="margin:0" id="s_eco">${ecoOn ? '⏹ Detener Eco' : '🔁 Modo Eco x3'}</button>
+          <button class="btn" id="s_play">▶ Escuchar modelo</button>
+          <button class="btn alt" style="margin:0" id="s_eco">${ecoOn ? '⏹ Detener Eco' : '🔁 Eco x3'}</button>
         </div>
-        <div id="ecoSt" class="es" style="text-align:center;min-height:1.4em"></div>
+        <div id="ecoSt" class="es" style="text-align:center;min-height:1.2em;margin:0"></div>
         <div class="recbox">
-          <button class="btn" style="${recording ? 'background:var(--r)' : ''}" id="s_rec">${recording ? '⏹ Detener grabación' : '🎙️ Grabarme y comparar'}</button>
-          ${shadowRecUrl ? `<small style="font-weight:800">Tu voz (compárala con ▶ Modelo):</small><audio controls src="${shadowRecUrl}"></audio>` : ''}
-          ${transcript ? `<small>📝 Transcripción aproximada: “${esc(transcript)}”</small>` : ''}
+          <button class="btn ${recording ? '' : 'ok'}" style="${recording ? 'background:var(--r)' : ''}" id="s_rec">${recording ? '⏹ Detener análisis' : '🎙️ Grabar y revisar pronunciación'}</button>
+          <div id="shWave"></div>
+          <div id="shLive" class="live-asr">${lastInterim ? `“${esc(lastInterim)}”` : ''}</div>
+          ${shadowRecUrl ? `<small style="font-weight:800">Tu grabación:</small><audio controls src="${shadowRecUrl}"></audio>` : ''}
         </div>
+        <div id="shPron"></div>
         <div class="row" style="margin-top:4px">
           <button class="btn sec sm" id="s_prev">◀ Anterior</button>
-          <button class="btn sm" id="s_next">${shadowIdx + 1 >= pack.items.length ? '✓ Terminar bloque (+20 XP)' : 'Siguiente ▶'}</button>
+          <button class="btn sm" id="s_next">${shadowIdx + 1 >= pack.items.length ? '✓ Completar pack (+20 XP)' : 'Siguiente ▶'}</button>
         </div>
       </div>`;
+
+      if (lastPron) renderPronResult(it.en, lastPron.alts, $('#shPron'), S.lang);
 
       $('#spsel').onchange = (e) => { shadowPackId = e.target.value; shadowIdx = 0; shadowRecUrl = null; renderShadow(); };
       $('#stsel').onchange = (e) => { if (e.target.value) { shadowPackId = e.target.value; shadowIdx = 0; shadowRecUrl = null; renderShadow(); } };
@@ -734,11 +1052,11 @@
         if (ecoOn) { ecoOn = false; AUDIO.cancel(); draw(); return; }
         ecoOn = true; let step = 0; $('#s_eco').textContent = '⏹ Detener Eco';
         const runStep = () => {
-          if (!ecoOn || step >= 3) { ecoOn = false; if ($('#ecoSt')) $('#ecoSt').textContent = '✓ ¡3 repeticiones listas!'; if ($('#s_eco')) $('#s_eco').textContent = '🔁 Modo Eco x3'; return; }
+          if (!ecoOn || step >= 3) { ecoOn = false; if ($('#ecoSt')) $('#ecoSt').textContent = '✓ ¡3 repeticiones listas!'; if ($('#s_eco')) $('#s_eco').textContent = '🔁 Eco x3'; return; }
           if ($('#ecoSt')) $('#ecoSt').textContent = `Ciclo ${step + 1}/3: 👂 Escucha...`;
           speak(it.en, false, rate, () => {
             if (!ecoOn) return;
-            if ($('#ecoSt')) $('#ecoSt').textContent = `Ciclo ${step + 1}/3: 🗣️ ¡Repite en voz alta ahora!`;
+            if ($('#ecoSt')) $('#ecoSt').textContent = `Ciclo ${step + 1}/3: 🗣️ ¡Repite ahora!`;
             setTO(() => { step++; runStep(); }, Math.max(2200, it.en.length * 82));
           });
         }; runStep();
@@ -748,25 +1066,90 @@
         if (!navigator.mediaDevices || !window.MediaRecorder) { $('#ecoSt').textContent = 'Tu navegador no permite grabar audio aquí.'; return; }
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); activeStream = stream;
-          const chunks = [], recr = new MediaRecorder(stream); activeRec = recr; recording = true; transcript = '';
-          if (SR) { try { const sr = new SR(); activeSR = sr; sr.lang = langTag(); sr.onresult = (e) => { transcript = e.results[0][0].transcript; }; sr.start(); } catch {} }
+          const chunks = [], recr = new MediaRecorder(stream); activeRec = recr; recording = true; srAlts = []; lastInterim = ''; lastPron = null;
+          if (SR) {
+            try {
+              const sr = new SR(); activeSR = sr; sr.lang = langTag(); sr.maxAlternatives = 3; sr.interimResults = true;
+              sr.onresult = (e) => {
+                const r0 = e.results[e.results.length - 1];
+                lastInterim = r0[0]?.transcript || '';
+                if ($('#shLive')) $('#shLive').textContent = lastInterim ? `“${lastInterim}”` : '';
+                if (r0.isFinal) srAlts = [...r0].map((a) => a.transcript);
+              };
+              sr.start();
+            } catch {}
+          }
           recr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
           recr.onstop = () => {
-            recording = false; if (shadowRecUrl) URL.revokeObjectURL(shadowRecUrl);
+            recording = false;
+            if (stopMeterFn) { stopMeterFn(); stopMeterFn = null; }
+            if (shadowRecUrl) URL.revokeObjectURL(shadowRecUrl);
             shadowRecUrl = URL.createObjectURL(new Blob(chunks, { type: recr.mimeType || 'audio/webm' }));
             try { stream.getTracks().forEach((t) => t.stop()); } catch {}
-            activeStream = null; activeRec = null; draw();
+            activeStream = null; activeRec = null;
+            const alts = srAlts.length ? srAlts : (lastInterim ? [lastInterim] : []);
+            if (alts.length) {
+              const res = PRON.evaluate(it.en, alts, S.lang);
+              lastPron = { alts, score: res.score };
+              recordPronScore(res.score);
+            }
+            draw();
           };
-          recr.start(); draw();
+          recr.start();
+          draw();
+          stopMeterFn = PRON.startMeter(stream, $('#shWave'));
         } catch { $('#ecoSt').textContent = 'Permiso de micrófono denegado o no disponible.'; }
       };
       $('#s_prev').onclick = () => { shadowIdx = (shadowIdx - 1 + pack.items.length) % pack.items.length; shadowRecUrl = null; renderShadow(); };
       $('#s_next').onclick = () => {
-        if (shadowIdx + 1 >= pack.items.length) { okN = 2; id = null; return end('o', '¡Bloque de Shadowing completado!'); }
+        if (shadowIdx + 1 >= pack.items.length) { okN = 2; id = pack.id; sessionMeta = null; return end('o', '¡Pack de pronunciación completado!'); }
         shadowIdx++; shadowRecUrl = null; renderShadow();
       };
     };
     draw();
+  }
+
+  function renderScenesInHablar() {
+    const scenes = L().scenes || [];
+    const body = $('#speakBody');
+    body.innerHTML = `<div class="seg">
+      <button class="btn sm ${sceneMode === 'guided' ? '' : 'sec'}" id="sc_gd">🎭 Escenas guiadas</button>
+      <button class="btn sm ${sceneMode === 'ai' ? '' : 'sec'}" id="sc_ai">🤖 Charla libre IA</button>
+    </div>
+    <div id="scMsg" class="es" style="margin:2px 0"></div>
+    ${sceneMode === 'guided'
+      ? scenes.map((sc) => {
+          const ul = PROG.isSceneUnlocked(S, S.lang, L(), sc);
+          return `<button class="les ${ul ? '' : 'locked'}" data-sc="${sc.id}" data-ul="${ul ? 1 : 0}" data-lv="${esc(sc.lv)}">
+            <span class="ic">${ul ? sc.i : ART.icon('lock', 22)}</span>
+            <span><b>${esc(sc.t)}</b><small>${esc(sc.lv)} · ${esc(sc.role)} · ${sc.turns.length} turnos</small></span>
+            <span>${S.done[sc.id] ? '✅' : ul ? '▶' : '🔒'}</span>
+          </button>`;
+        }).join('')
+      : `<div class="card">
+          <div class="row"><b>🤖 Conversación libre con IA</b><span class="badge pro">Beta</span></div>
+          <small style="color:var(--mut)">Elige un personaje y practica escribiendo o dictando por voz en ${esc(L().n)}.</small>
+          <select class="in" id="aiScen">${scenes.map((sc) => `<option value="${sc.id}">${esc(sc.lv)} · ${esc(sc.t)} (${esc(sc.role)})</option>`).join('')}</select>
+          <button class="btn" id="aiStart">Iniciar conversación IA</button>
+        </div>`}
+    ${adHtml()}`;
+
+    $('#sc_gd').onclick = () => { sceneMode = 'guided'; renderScenesInHablar(); };
+    $('#sc_ai').onclick = () => { sceneMode = 'ai'; renderScenesInHablar(); };
+    body.onclick = (e) => {
+      const sc = e.target.closest('[data-sc]');
+      if (sc) {
+        if (sc.dataset.ul !== '1') {
+          $('#scMsg').textContent = `🔒 Completa la escena anterior o desbloquea nivel ${sc.dataset.lv} para abrir esta escena.`;
+          return;
+        }
+        return playScene(sc.dataset.sc);
+      }
+      if (e.target.closest('#aiStart')) {
+        const selId = $('#aiScen')?.value || scenes[0]?.id;
+        return playAiChat(selId);
+      }
+    };
   }
 
   function renderVlog() {
@@ -781,7 +1164,7 @@
     const draw = () => {
       body.innerHTML = `<div class="goal">
         <div class="row"><b>🗣️ Habla desde el día 1</b><span class="badge">${daysOral} ${daysOral === 1 ? 'día' : 'días'} hablando</span></div>
-        <small style="color:var(--mut)">Grábate 20–60 segundos contando algo real en ${esc(L().n)}. Tolerancia total al error: el objetivo es soltarte.</small>
+        <small style="color:var(--mut)">Grábate 20–60 segundos contando algo real en ${esc(L().n)}. Tolerancia total al error: lo importante es soltarte.</small>
       </div>
       <div class="pillrow">${['all', 'A1', 'A2', 'B1', 'B2'].map((lv) => `<button class="chip ${vlogFilter === lv ? 'on' : ''}" data-vf="${lv}">${lv === 'all' ? 'Todos' : lv}</button>`).join('')}</div>
       <select class="in" id="vpsel" aria-label="Elegir reto oral">${list.map((p, i) => `<option value="${p.id}" ${p.id === cur.id ? 'selected' : ''}>${i + 1}. [${p.lv}] ${esc(p.t)}</option>`).join('')}</select>
@@ -792,6 +1175,7 @@
         <div class="pillrow">${cur.starters.map((s) => `<button class="chip" data-st="${esc(s)}">🔊 ${esc(s)}</button>`).join('')}</div>
         <div class="recbox">
           <button class="btn" style="${recording ? 'background:var(--r)' : ''}" id="v_rec">${recording ? `⏹ Detener (${secs}s)` : '🎙️ Empezar a grabar mi voz'}</button>
+          <div id="vlWave"></div>
           <div id="v_msg" class="es" style="margin:0"></div>
           ${vlogUrl ? `<audio controls src="${vlogUrl}"></audio>` : ''}
           ${transcript ? `<small>📝 Lo que captó el micrófono: “${esc(transcript)}”</small>` : ''}
@@ -814,50 +1198,22 @@
           recr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
           recr.onstop = () => {
             clearInterval(iv); intervals.delete(iv); recording = false;
+            if (stopMeterFn) { stopMeterFn(); stopMeterFn = null; }
             if (vlogUrl) URL.revokeObjectURL(vlogUrl);
             vlogUrl = URL.createObjectURL(new Blob(chunks, { type: recr.mimeType || 'audio/webm' }));
             try { stream.getTracks().forEach((t) => t.stop()); } catch {}
             activeStream = null; activeRec = null; draw();
           };
           recr.start(); draw();
+          stopMeterFn = PRON.startMeter(stream, $('#vlWave'));
         } catch { $('#v_msg').textContent = 'No pudimos abrir el micrófono. Practica en voz alta y guarda tu sesión.'; }
       };
       $('#v_save').onclick = () => {
         S.vlogs = (S.vlogs || []).concat([{ date: day(), prompt: cur.t, sec: Math.max(secs, 20) }]).slice(-40);
-        okN = 2; id = null; end('o', '¡Voz desbloqueada hoy!');
+        okN = 2; id = null; sessionMeta = null; end('o', '¡Voz desbloqueada hoy!');
       };
     };
     draw();
-  }
-
-  function tabEscenas() {
-    curTab = 'escenas';
-    const scenes = L().scenes || [];
-    app.innerHTML = `${headerHtml()}
-    <div class="seg">
-      <button class="btn ${sceneMode === 'guided' ? '' : 'sec'}" id="sc_gd">🎭 Escenas guiadas</button>
-      <button class="btn ${sceneMode === 'ai' ? '' : 'sec'}" id="sc_ai">🤖 Charla libre IA</button>
-    </div>
-    ${sceneMode === 'guided'
-      ? `<div class="goal"><b>🎭 Escenas interactivas (${esc(L().n)})</b><small style="color:var(--mut)">Conversa turno a turno con personajes reales y recibe feedback inmediato en español.</small></div>
-         ${scenes.map((sc) => `<button class="les" data-sc="${sc.id}"><span class="ic">${sc.i}</span><span><b>${esc(sc.t)}</b><small>${esc(sc.lv)} · ${esc(sc.role)} · ${sc.turns.length} turnos</small></span><span>${S.done[sc.id] ? '✅' : '▶'}</span></button>`).join('')}`
-      : `<div class="card">
-          <div class="row"><b>🤖 Conversación libre con IA</b><span class="badge pro">Fase 2 / Pro</span></div>
-          <small style="color:var(--mut)">Elige un personaje y practica escribiendo o hablando. La IA responde en ${esc(L().n)} y te da un tip amable en español sin cortar tu fluidez.</small>
-          <select class="in" id="aiScen">${scenes.map((sc) => `<option value="${sc.id}">${esc(sc.lv)} · ${esc(sc.t)} (${esc(sc.role)})</option>`).join('')}</select>
-          <button class="btn" id="aiStart">Iniciar conversación IA</button>
-        </div>`}
-    ${adHtml()}${navHtml()}${modalHtml()}`;
-    bindChrome();
-    $('#sc_gd').onclick = () => { sceneMode = 'guided'; tabEscenas(); };
-    $('#sc_ai').onclick = () => { sceneMode = 'ai'; tabEscenas(); };
-    app.onclick = (e) => {
-      const sc = e.target.closest('[data-sc]'); if (sc) return playScene(sc.dataset.sc);
-      if (e.target.closest('#aiStart')) {
-        const selId = $('#aiScen')?.value || scenes[0]?.id;
-        return playAiChat(selId);
-      }
-    };
   }
 
   function playScene(scId) {
@@ -867,8 +1223,8 @@
     const log = [];
     const drawTurn = () => {
       if (ti >= sc.turns.length) {
-        okN = Math.max(1, okCount); id = sc.id;
-        return end('o', '¡Escena completada!');
+        okN = Math.max(1, okCount); id = sc.id; sessionMeta = null;
+        return end('o', '¡Escena completada!', Math.round((okCount / Math.max(1, sc.turns.length)) * 100));
       }
       const tr = sc.turns[ti];
       const opts = sh(tr.opts);
@@ -879,7 +1235,7 @@
           ${log.map((m) => `<div class="msg ${m.side}"><b>${esc(m.txt)}</b>${m.sub ? `<small>${esc(m.sub)}</small>` : ''}</div>`).join('')}
           <div class="msg A cur" id="botMsg"><b>🔊 ${esc(tr.bot)}</b><small>${esc(tr.botEs)}</small></div>
         </div>
-        <p class="ask" style="font-size:1.08rem;margin:10px 0">Elige tu respuesta (y dila en voz alta):</p>
+        <p class="ask" style="font-size:1.05rem;margin:10px 0">Elige tu respuesta (y dila en voz alta):</p>
         ${opts.map((o, i) => `<button class="opt" data-so="${i}">${esc(o.en)}<small>${esc(o.es)}</small></button>`).join('')}
       </div>
       <div class="fb" id="fb"><div id="ft">Toca la burbuja del personaje para volver a escuchar.</div><button class="btn" id="go" disabled>Continuar</button></div>`;
@@ -913,10 +1269,10 @@
     let busy = false;
 
     const draw = (statusMsg = '') => {
-      app.innerHTML = `<div class="top"><button class="x" id="qx" aria-label="Salir">✕</button><h1 style="font-size:1.2rem">🤖 ${esc(sc.t)}</h1></div>
+      app.innerHTML = `<div class="top"><button class="x" id="qx" aria-label="Salir">✕</button><h1 style="font-size:1.15rem">🤖 ${esc(sc.t)}</h1></div>
       <p class="es" style="margin:0">${esc(sc.role)} · Nivel ${esc(S.level || sc.lv)}</p>
       <div class="chat" id="aichat">${msgs.map((m, i) => `<div class="msg ${m.side}" data-ai="${i}"><b>${esc(m.txt)}</b>${m.sub ? `<small>${esc(m.sub)}</small>` : ''}${m.tip ? `<small>🌉 ${esc(m.tip)}</small>` : ''}</div>`).join('')}</div>
-      ${suggested.length ? `<small style="color:var(--mut);font-weight:800">Ideas rápidas para responder:</small><div class="pillrow">${suggested.map((s) => `<button class="chip" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
+      ${suggested.length ? `<small style="color:var(--mut);font-weight:800">Ideas rápidas:</small><div class="pillrow">${suggested.map((s) => `<button class="chip" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
       <div class="row" style="margin-top:8px">
         <input class="in" style="margin:0" id="aiin" placeholder="Escribe en ${esc(L().n)}..." ${busy ? 'disabled' : ''}>
         <button class="btn sm" id="aimic" title="Dictar por voz" ${busy ? 'disabled' : ''}>🎤</button>
@@ -926,7 +1282,7 @@
       <button class="btn alt" id="aiend" style="margin-top:10px">Terminar conversación (+20 XP)</button>`;
 
       $('#qx').onclick = renderTab;
-      $('#aiend').onclick = () => { okN = 2; id = null; end('o', '¡Conversación completada!'); };
+      $('#aiend').onclick = () => { okN = 2; id = null; sessionMeta = null; end('o', '¡Conversación completada!'); };
       $('#aichat').onclick = (e) => { const m = e.target.closest('[data-ai]'); if (m) speak(msgs[+m.dataset.ai].txt); };
       document.querySelectorAll('[data-sug]').forEach((b) => b.onclick = () => { $('#aiin').value = b.dataset.sug; send(); });
       $('#aisend').onclick = send;
@@ -952,18 +1308,12 @@
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: txt,
-            history: history.slice(-6),
-            scenario: sc.aiPersona || sc.t,
-            level: S.level || sc.lv,
-            lang: S.lang
-          })
+          body: JSON.stringify({ message: txt, history: history.slice(-6), scenario: sc.aiPersona || sc.t, level: S.level || sc.lv, lang: S.lang })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.fallback) {
           busy = false;
-          return draw(data.hint || 'La charla libre con IA requiere desplegar en Vercel con GEMINI_API_KEY. Mientras tanto usa las Escenas guiadas.');
+          return draw(data.hint || 'La charla libre con IA requiere GEMINI_API_KEY en Vercel. Usa las Escenas guiadas.');
         }
         msgs.push({ side: 'A', txt: data.reply, sub: data.translationEs, tip: data.tipEs });
         history.push({ role: 'model', text: data.reply });
@@ -973,11 +1323,66 @@
         draw('');
       } catch {
         busy = false;
-        draw('Sin conexión al servidor de IA (/api/chat). En local o sin GEMINI_API_KEY usa Escenas guiadas.');
+        draw('Sin conexión al servidor de IA (/api/chat).');
       }
     };
     speak(msgs[0].txt);
     draw('');
+  }
+
+  function tabLigas() {
+    curTab = 'ligas';
+    const sk = LEAGUES.computeSkill(S, L());
+    const drawBoard = (rowsHtml) => {
+      app.innerHTML = `${headerHtml()}
+      <div class="league-hero">
+        ${ART.leagueBadge(sk.tier.id, 78)}
+        <h1 style="margin:0;font-size:1.55rem">Liga ${esc(sk.tier.name)}</h1>
+        <small style="color:var(--mut)">${esc(sk.tier.tag)} · <b>${sk.score} pts</b> de habilidad</small>
+        <div class="bar" style="width:100%"><i style="width:${sk.pctToNext}%"></i></div>
+        <small style="color:var(--mut)">${sk.nextTier ? `Te faltan <b>${sk.pointsNeeded} pts</b> para subir a <b>${esc(sk.nextTier.name)}</b>` : '👑 ¡Alcanzaste la liga máxima Políglota!'}</small>
+      </div>
+
+      <div class="tier-strip">
+        ${LEAGUES.TIERS.map((t, i) => `<div class="tier-pill ${i === sk.tierIndex ? 'on' : ''} ${i > sk.tierIndex ? 'locked' : ''}">
+          ${ART.leagueBadge(t.id, 34)}
+          <span>${esc(t.name)}</span>
+          <small style="color:var(--mut)">${t.min}+</small>
+        </div>`).join('')}
+      </div>
+
+      <div class="card">
+        <b>📊 Tu puntaje por habilidad</b>
+        <div class="pillar-grid">
+          <div class="pillar"><b>🎙️ Pronunciación (30%)</b><div class="bar"><i style="width:${Math.round(sk.pillars.speaking / 12)}%"></i></div><small>${sk.speakingAvg}% promedio · ${sk.pillars.speaking}/1200</small></div>
+          <div class="pillar"><b>🎯 Precisión (30%)</b><div class="bar"><i style="width:${Math.round(sk.pillars.accuracy / 12)}%"></i></div><small>${sk.accuracyAvg}% aciertos · ${sk.pillars.accuracy}/1200</small></div>
+          <div class="pillar"><b>🗺️ Profundidad (25%)</b><div class="bar"><i style="width:${Math.round(sk.pillars.depth / 10)}%"></i></div><small>CEFR + SRS · ${sk.pillars.depth}/1000</small></div>
+          <div class="pillar"><b>🔥 Constancia (15%)</b><div class="bar"><i style="width:${Math.round(sk.pillars.habit / 6)}%"></i></div><small>${S.streak || 0} días · ${sk.pillars.habit}/600</small></div>
+        </div>
+        <div class="tip">💡 ${esc(sk.topTip)}</div>
+      </div>
+
+      <div class="card">
+        <div class="row"><b>🏆 Clasificación · ${esc(sk.tier.name)}</b>${STORE.getCloudMode() === 'supabase' ? '<span class="badge">☁️ En vivo</span>' : '<button class="chip" id="lgLogin">Guardar en la nube</button>'}</div>
+        <div class="lb-list" id="lbList">${rowsHtml}</div>
+      </div>
+      ${adHtml()}${navHtml()}${modalHtml()}`;
+      bindChrome();
+      if ($('#lgLogin')) $('#lgLogin').onclick = account;
+    };
+
+    drawBoard('<small style="color:var(--mut)">Cargando clasificación...</small>');
+    LEAGUES.fetchLeaderboard(S, L()).then(({ rows }) => {
+      if (curTab !== 'ligas') return;
+      const html = rows.map((r, i) => `<div class="lb-row ${r.isMe ? 'me' : ''}">
+        <span class="lb-rank">${i < 3 ? ['🥇', '🥈', '🥉'][i] : '#' + (i + 1)}</span>
+        <span style="font-size:1.3rem">${esc(r.avatar)}</span>
+        <div style="flex:1;min-width:0"><b>${esc(r.name)}${r.isMe ? ' (Tú)' : ''}</b><small style="display:block;color:var(--mut)">${r.speakingAvg ? `Voz ${r.speakingAvg}% · ` : ''}🔥 ${r.streak || 0}${r.isBot ? ' · Referencia' : ''}</small></div>
+        <b>${r.score} pts</b>
+      </div>`).join('');
+      const el = $('#lbList');
+      if (el) el.innerHTML = html;
+    });
   }
 
   function tabPuente() {
@@ -1039,12 +1444,12 @@
       }; drawFF();
     } else if (bridgeSec === 'chp') {
       const chps = lang.chips || [];
-      bb.innerHTML = chps.map((c) => `<div class="card"><b>${esc(c.t)}</b><small>🇪🇸 ${esc(c.es)} → <b>${esc(c.en)}</b></small><small style="color:var(--mut)">${esc(c.why)}</small><div class="row"><button class="chip" data-sp="${esc(c.en.replace(/\//g, '.'))}">🔊 Escuchar</button><button class="btn sm" data-lid="${c.lid}">Practicar esto ▶</button></div></div>`).join('');
+      bb.innerHTML = chps.map((c) => `<div class="card"><b>${esc(c.t)}</b><small>🇪🇸 ${esc(c.es)} → <b>${esc(c.en)}</b></small><small style="color:var(--mut)">${esc(c.why)}</small><div class="row"><button class="chip" data-sp="${esc(c.en.replace(/\//g, '.'))}">🔊 Escuchar</button><button class="btn sm" data-lid="${c.lid}">Practicar ▶</button></div></div>`).join('');
       bb.querySelectorAll('[data-sp]').forEach((b) => b.onclick = () => speak(b.dataset.sp));
       bb.querySelectorAll('[data-lid]').forEach((b) => b.onclick = () => { const l = lang.units.flatMap((u) => u.ls).find((x) => x.id === b.dataset.lid); if (l) run(l.w, l.id); });
     } else {
       const surv = lang.survival || [];
-      bb.innerHTML = `<div class="card"><b>🆘 Kit de Supervivencia (Semana 1)</b><small style="color:var(--mut)">Las frases comodín que más rendimiento dan desde el día 1. Toca cualquiera para oírla o practícalas en bloque.</small><button class="btn sm" id="survRun">Practicar este kit ahora ▶</button></div>` +
+      bb.innerHTML = `<div class="card"><b>🆘 Kit de Supervivencia (Semana 1)</b><small style="color:var(--mut)">Las frases comodín que más rendimiento dan desde el día 1.</small><button class="btn sm" id="survRun">Practicar este kit ahora ▶</button></div>` +
         surv.map((g) => `<div class="card"><b>${esc(g.cat)}</b>${g.items.map(([en, es]) => `<div class="kp"><span><b>${esc(en)}</b><br><small>${esc(es)}</small></span><button class="chip" data-sp="${esc(en.replace(/\.\.\./g, ''))}">🔊</button></div>`).join('')}</div>`).join('');
       bb.querySelectorAll('[data-sp]').forEach((b) => b.onclick = () => speak(b.dataset.sp));
       const sr = $('#survRun');
@@ -1056,7 +1461,7 @@
     cleanup();
     const it = ALL().filter((w) => (S.srs[w[0]] || {}).n > 0).map((w) => ({ w, r: S.srs[w[0]] })).sort((a, b) => b.r.n - a.r.n);
     const nm = { mc: 'elegir traducción', arr: 'armar frase', lis: 'escuchar', spk: 'hablar', fill: 'completar', match: 'relacionar parejas' };
-    app.innerHTML = `<div class='top'><button class='x' id='qx' aria-label='Volver'>✕</button><h1 style='font-size:1.35rem'>📒 Mi cuaderno de errores</h1></div>${it.length ? `<p class='es'>Tus frases más difíciles, con la regla puente que te ayuda a recordarlas.</p><button class='btn alt' id='pe'>Practicar mis errores principales</button>` : `<p>Aún no tienes errores guardados. Cuando falles una frase, aparecerá aquí con su explicación.</p>`}${it.map(({ w, r }, i) => { const x = Object.entries(r.x || {}).sort((a, b) => b[1] - a[1])[0]; return `<div class='kp'><span><b>${esc(w[0])}</b><br><small>${esc(w[1])}${w[2] ? '<br>🌉 ' + esc(w[2]) : ''}<br>Fallos: ${r.n}${x ? '. Te cuesta más: ' + (nm[x[0]] || x[0]) : ''}${r.b >= 3 ? '. ¡Ya casi la dominas!' : ''}</small></span><button class='chip' data-p='${i}' aria-label='Escuchar'>🔊</button></div>`; }).join('')}`;
+    app.innerHTML = `<div class='top'><button class='x' id='qx' aria-label='Volver'>✕</button><h1 style='font-size:1.3rem'>📒 Mi cuaderno de errores</h1></div>${it.length ? `<p class='es'>Tus frases más difíciles, con la regla puente que te ayuda a recordarlas.</p><button class='btn alt' id='pe'>Practicar mis errores principales</button>` : `<p>Aún no tienes errores guardados.</p>`}${it.map(({ w, r }, i) => { const x = Object.entries(r.x || {}).sort((a, b) => b[1] - a[1])[0]; return `<div class='kp'><span><b>${esc(w[0])}</b><br><small>${esc(w[1])}${w[2] ? '<br>🌉 ' + esc(w[2]) : ''}<br>Fallos: ${r.n}${x ? '. Te cuesta más: ' + (nm[x[0]] || x[0]) : ''}${r.b >= 3 ? '. ¡Ya casi la dominas!' : ''}</small></span><button class='chip' data-p='${i}' aria-label='Escuchar'>🔊</button></div>`; }).join('')}`;
     $('#qx').onclick = renderTab;
     const pe = $('#pe'); if (pe) pe.onclick = () => run(it.filter((x) => x.r.b < 3).slice(0, 8).map((x) => x.w), null);
     document.querySelectorAll('[data-p]').forEach((b) => b.onclick = () => speak(it[+b.dataset.p].w[0]));
@@ -1068,14 +1473,25 @@
     const ev = ANALYTICS.getSummary();
     const doneCount = Object.keys(S.done || {}).length;
     const daysOral = new Set((S.vlogs || []).map((v) => v.date)).size;
+    const pl = PROG.playerLevel(S), sk = LEAGUES.computeSkill(S, L());
+    const vi = AUDIO.getSelectedVoiceInfo(langTag(), S);
 
-    app.innerHTML = `<div class='top'><button class='x' id='qx' aria-label='Volver'>✕</button><h1 style='font-size:1.35rem'>👤 Mi cuenta y progreso</h1></div>
+    app.innerHTML = `<div class='top'><button class='x' id='qx' aria-label='Volver'>✕</button><h1 style='font-size:1.3rem'>👤 Mi cuenta y perfil</h1></div>
+    <div class="card">
+      <div class="row">
+        <div style="display:flex;align-items:center;gap:10px">${ART.leagueBadge(sk.tier.id, 46)}<div><b>Nivel ${pl.level} · Liga ${esc(sk.tier.name)}</b><small style="display:block;color:var(--mut)">${sk.score} pts habilidad · ${S.xp} XP</small></div></div>
+        <button class="btn sm sec" id="goLgAcc">Ver ligas</button>
+      </div>
+      <div class="bar"><i style="width:${pl.pct}%"></i></div>
+      <small style="font-weight:800">Tu avatar:</small>
+      <div class="pillrow">${AVATARS.map((av) => `<button class="chip ${(S.avatar || '🦜') === av ? 'on' : ''}" data-av="${av}">${av}</button>`).join('')}</div>
+    </div>
     <div class='goal'>
-      <b>${mode === 'supabase' ? '☁️ Sincronizado en la nube (' + esc(user?.email || 'Supabase') + ')' : mode === 'claude' ? '☁️ Sincronizado con Claude' : '📱 Guardado local en este dispositivo'}</b>
-      <small style="color:var(--mut)">${mode === 'supabase' ? 'Tu progreso se fusiona automáticamente entre celular y PC sin sobrescribirse.' : 'Puedes usar Dilo gratis sin registro y transferir tu avance con tu código o activar Supabase en config.js.'}</small>
+      <b>${mode === 'supabase' ? '☁️ Sincronizado en la nube (' + esc(user?.email || 'Supabase') + ')' : '📱 Guardado local en este dispositivo'}</b>
+      <small style="color:var(--mut)">${mode === 'supabase' ? 'Tu progreso y liga se fusionan automáticamente entre celular y PC.' : 'Crea una cuenta gratis para guardar tu liga, estrellas y racha en la nube.'}</small>
     </div>
     ${sbOn ? `<div class="card">
-      ${user ? `<b>Sesión activa: ${esc(user.email || 'Usuario')}</b><div class="seg"><button class="btn sm" id="sbSync">↻ Sincronizar ahora</button><button class="btn sec sm" id="sbOut">Cerrar sesión</button></div>`
+      ${user ? `<b>Sesión activa: ${esc(user.email || 'Usuario')}</b><div class="seg"><button class="btn sm" id="sbSync">↻ Sincronizar</button><button class="btn sec sm" id="sbOut">Cerrar sesión</button></div>`
       : `<b>Cuenta en la nube (gratis)</b>
          <button class="btn alt" id="sbGoogle">Continuar con Google</button>
          <input class="in" id="sbEmail" type="email" placeholder="Tu correo electrónico">
@@ -1084,26 +1500,21 @@
          <button class="lnk" id="sbRec">Olvidé mi contraseña</button>`}
       <div id="sbMsg" class="es"></div>
     </div>` : ''}
-    ${(() => { const vi = AUDIO.getSelectedVoiceInfo(langTag(), S); return `<div class="card">
+    <div class="card">
       <div class="row"><b>🎙️ Voz del narrador</b><span class="badge">${vi.isNeural ? 'Neural HD' : 'Dispositivo'}</span></div>
       <small id="accVoiceInfo" style="color:var(--mut)">${vi.isNeural ? '✨ Neural HD (gratis)' : '📱 Voz del dispositivo'} · Principal: <b>${esc(vi.primaryName)}</b> · Diálogos: <b>${esc(vi.primaryName)} + ${esc(vi.partnerName)}</b></small>
       <div class="seg"><button class="btn sec sm" id="accVoiceTest">🔊 Probar voz</button><button class="btn sm" id="openVoice">Cambiar voz</button></div>
-    </div>`; })()}
-    <div class="card">
-      <div class="row"><b>✨ Dilo Pro</b><span class="badge pro">${S.pro ? 'Activo' : 'Opcional'}</span></div>
-      <small style="color:var(--mut)"><b>Gratis siempre:</b> 600+ frases (A1–B2), 30 historias i+1, voces neurales HD, Shadowing, Diario de voz, Puente ES→EN, PT y FR.<br><b>Dilo Pro:</b> Conversación libre con IA ilimitada y sin anuncios.</small>
-      ${window.DILO_CONFIG?.proCheckoutUrl ? `<a class="btn" style="text-align:center;text-decoration:none" href="${esc(window.DILO_CONFIG.proCheckoutUrl)}" target="_blank" rel="noopener">Conocer Dilo Pro</a>` : '<small style="color:var(--mut)">Próximamente al activar pasarela de pago en config.js.</small>'}
     </div>
     <div class="card">
-      <b>📊 Tu resumen de aprendizaje</b>
-      <div class="sum" style="margin:6px 0">
+      <b>📊 Tu resumen</b>
+      <div class="sum" style="margin:4px 0">
         <div>${doneCount}<small>completadas</small></div>
         <div>${daysOral}<small>días hablando</small></div>
         <div>${ev.total}<small>eventos</small></div>
       </div>
       ${REM.canInstall() ? '<button class="btn" id="pwaBtn">📲 Instalar Dilo como App</button>' : ''}
     </div>
-    <h2>Tu nombre</h2><input class='in' id='nm' maxlength='24' placeholder='Cómo te llamamos'>
+    <h2>Tu nombre en ligas</h2><input class='in' id='nm' maxlength='24' placeholder='Cómo te llamamos'>
     <h2>Pasar progreso con código portable</h2>
     <button class='btn' id='cp'>Copiar mi código de progreso</button>
     <p class='es'>Pega el código en otro dispositivo para combinar tus avances sin perder progreso.</p>
@@ -1113,20 +1524,22 @@
     <div class="footer-links"><a href="./privacy.html">Privacidad</a><a href="./terms.html">Términos de uso</a></div>`;
 
     $('#nm').value = S.name || '';
-    $('#nm').onchange = (e) => { S.name = e.target.value.trim().slice(0, 24); STORE.save(S); };
+    $('#nm').onchange = (e) => { S.name = e.target.value.trim().slice(0, 24); STORE.save(S); LEAGUES.syncProfile(S, L()); };
+    document.querySelectorAll('[data-av]').forEach((b) => b.onclick = () => { S.avatar = b.dataset.av; STORE.save(S); LEAGUES.syncProfile(S, L()); account(); });
+    if ($('#goLgAcc')) $('#goLgAcc').onclick = () => { curTab = 'ligas'; renderTab(); };
     $('#qx').onclick = renderTab;
     const msg = (t) => { $('#am').textContent = t; };
     if ($('#openVoice')) $('#openVoice').onclick = openVoiceModal;
-    if ($('#accVoiceTest')) $('#accVoiceTest').onclick = () => { const vi = AUDIO.getSelectedVoiceInfo(langTag(), S); const list = AUDIO.getNeuralVoices(langTag()); const vObj = list.find((v) => v.id === vi.primaryId) || list[0]; speak(vObj ? vObj.sample : 'Hello from Dilo!', false, S.rate || 0.9); };
+    if ($('#accVoiceTest')) $('#accVoiceTest').onclick = () => { const list = AUDIO.getNeuralVoices(langTag()); const vObj = list.find((v) => v.id === vi.primaryId) || list[0]; speak(vObj ? vObj.sample : 'Hello from Dilo!', false, S.rate || 0.9); };
     if ($('#pwaBtn')) $('#pwaBtn').onclick = () => REM.promptInstall();
 
     if (sbOn) {
       const sm = (t) => { if ($('#sbMsg')) $('#sbMsg').textContent = t; };
       if ($('#sbGoogle')) $('#sbGoogle').onclick = () => STORE.signInWithGoogle();
-      if ($('#sbIn')) $('#sbIn').onclick = async () => { try { sm('Entrando...'); await STORE.signIn($('#sbEmail').value.trim(), $('#sbPass').value); S = STORE.load(); applyTheme(); account(); } catch (err) { sm(err.message); } };
+      if ($('#sbIn')) $('#sbIn').onclick = async () => { try { sm('Entrando...'); await STORE.signIn($('#sbEmail').value.trim(), $('#sbPass').value); S = STORE.load(); applyTheme(); await LEAGUES.syncProfile(S, L()); account(); } catch (err) { sm(err.message); } };
       if ($('#sbUp')) $('#sbUp').onclick = async () => { try { sm('Creando cuenta...'); await STORE.signUp($('#sbEmail').value.trim(), $('#sbPass').value); S = STORE.load(); sm('Revisa tu correo para confirmar o entra si ya inició sesión.'); } catch (err) { sm(err.message); } };
       if ($('#sbRec')) $('#sbRec').onclick = async () => { try { await STORE.resetPassword($('#sbEmail').value.trim()); sm('Te enviamos un correo para cambiar tu contraseña.'); } catch (err) { sm(err.message); } };
-      if ($('#sbSync')) $('#sbSync').onclick = async () => { sm('Sincronizando...'); await STORE.syncSupabase(); S = STORE.load(); sm('✓ Progreso combinado con la nube.'); };
+      if ($('#sbSync')) $('#sbSync').onclick = async () => { sm('Sincronizando...'); await STORE.syncSupabase(); S = STORE.load(); await LEAGUES.syncProfile(S, L()); sm('✓ Progreso y liga combinados.'); };
       if ($('#sbOut')) $('#sbOut').onclick = async () => { await STORE.signOut(); account(); };
     }
 
@@ -1157,19 +1570,22 @@
       const sec = p.get('sec');
       if (sec && ['cog', 'ff', 'chp', 'surv'].includes(sec)) bridgeSec = sec;
       const mode = p.get('mode');
-      if (mode && ['shadow', 'vlog'].includes(mode)) speakMode = mode;
+      if (mode && ['shadow', 'scenes', 'vlog'].includes(mode)) speakMode = mode;
       const tab = p.get('tab');
-      if (tab && ['hoy', 'input', 'hablar', 'escenas', 'puente'].includes(tab)) curTab = tab;
+      if (tab === 'escenas') { curTab = 'hablar'; speakMode = 'scenes'; }
+      else if (tab && ['hoy', 'input', 'hablar', 'ligas', 'puente'].includes(tab)) curTab = tab;
       const st = p.get('story');
-      if (st && (L().stories || []).some((x) => x.id === st)) return story(st);
+      if (st && (L().stories || []).some((x) => x.id === st)) { S.onboarded = true; return story(st); }
       const sc = p.get('scene');
-      if (sc && (L().scenes || []).some((x) => x.id === sc)) return playScene(sc);
+      if (sc && (L().scenes || []).some((x) => x.id === sc)) { S.onboarded = true; return playScene(sc); }
+      if (tab || lang || sec || mode) S.onboarded = true;
     } catch {}
     renderTab();
   }
 
   STORE.initCloud(() => {
     S = STORE.load(); applyTheme(); syncDayState();
+    LEAGUES.syncProfile(S, L());
     if ($('.logo')) renderTab();
   });
 

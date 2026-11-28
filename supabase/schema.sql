@@ -83,3 +83,57 @@ create policy "analytics_select_own"
   for select
   to authenticated
   using ((select auth.uid()) = user_id);
+
+-- Ligas por habilidad (Dilo 2.0)
+create table if not exists public.league_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  display_name text not null default 'Estudiante',
+  avatar_emoji text not null default '🦜',
+  lang text not null default 'en',
+  league_tier text not null default 'bronze',
+  skill_score integer not null default 0,
+  speaking_avg integer not null default 0,
+  accuracy_avg integer not null default 0,
+  streak integer not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_league_profiles_tier_score
+  on public.league_profiles (league_tier, skill_score desc);
+
+drop trigger if exists trg_league_profiles_updated_at on public.league_profiles;
+create trigger trg_league_profiles_updated_at
+  before update on public.league_profiles
+  for each row
+  execute function public.set_updated_at();
+
+alter table public.league_profiles enable row level security;
+
+drop policy if exists "league_profiles_select_public" on public.league_profiles;
+create policy "league_profiles_select_public"
+  on public.league_profiles
+  for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "league_profiles_insert_own" on public.league_profiles;
+create policy "league_profiles_insert_own"
+  on public.league_profiles
+  for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "league_profiles_update_own" on public.league_profiles;
+create policy "league_profiles_update_own"
+  on public.league_profiles
+  for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "league_profiles_delete_own" on public.league_profiles;
+create policy "league_profiles_delete_own"
+  on public.league_profiles
+  for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
