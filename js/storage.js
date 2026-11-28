@@ -159,6 +159,62 @@
   let claudeRef = null;
   let syncTimer = null;
   let sbSession = null;
+  let providersPromise = null;
+
+  function authRedirectParam() {
+    if (typeof location !== 'undefined' && location.protocol && location.protocol.startsWith('http')) {
+      return `?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`;
+    }
+    return '';
+  }
+
+  async function refreshSession() {
+    if (!hasSupabase() || !sbSession?.refresh_token) {
+      sbSession = null;
+      try { localStorage.removeItem(SB_K); } catch {}
+      return false;
+    }
+    try {
+      const res = await fetch(`${cfg().supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: { apikey: cfg().supabaseAnonKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: sbSession.refresh_token })
+      });
+      if (!res.ok) throw new Error('REFRESH_FAILED');
+      const data = await res.json();
+      if (!data?.access_token) throw new Error('NO_TOKEN');
+      sbSession = { ...sbSession, ...data };
+      try { localStorage.setItem(SB_K, JSON.stringify(sbSession)); } catch {}
+      return true;
+    } catch {
+      sbSession = null;
+      try { localStorage.removeItem(SB_K); } catch {}
+      return false;
+    }
+  }
+
+  async function getAuthProviders(force) {
+    if (!hasSupabase() || typeof fetch !== 'function') {
+      return { ok: false, email: false, google: false, autoconfirm: false };
+    }
+    if (!providersPromise || force) {
+      providersPromise = fetch(`${cfg().supabaseUrl}/auth/v1/settings`, {
+        headers: { apikey: cfg().supabaseAnonKey }
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error('SETTINGS_HTTP_' + res.status);
+          const d = await res.json();
+          return {
+            ok: true,
+            email: Boolean(d?.external?.email),
+            google: Boolean(d?.external?.google),
+            autoconfirm: Boolean(d?.mailer_autoconfirm)
+          };
+        })
+        .catch(() => ({ ok: false, email: false, google: false, autoconfirm: false }));
+    }
+    return providersPromise;
+  }
 
   function loadSessionFromStorage() {
     try {
@@ -251,9 +307,12 @@
     return save(state);
   }
 
-  async function sbFetchUser() {
+  async function sbFetchUser(retried) {
     if (!hasSupabase() || !sbSession?.access_token) return null;
     const res = await fetch(`${cfg().supabaseUrl}/auth/v1/user`, { headers: sbHeaders() });
+    if (res.status === 401 && !retried && (await refreshSession())) {
+      return sbFetchUser(true);
+    }
     if (!res.ok) {
       if (res.status === 401) {
         sbSession = null;
@@ -267,15 +326,18 @@
     return user;
   }
 
-  async function syncSupabase() {
+  async function syncSupabase(retried) {
     if (!hasSupabase() || !sbSession?.access_token) return { synced: false };
     const user = sbSession.user || (await sbFetchUser());
     if (!user?.id) return { synced: false };
 
-    const getRes = await fetch(
+    let getRes = await fetch(
       `${cfg().supabaseUrl}/rest/v1/user_progress?user_id=eq.${encodeURIComponent(user.id)}&select=state_json,updated_at`,
       { headers: sbHeaders() }
     );
+    if (getRes.status === 401 && !retried && (await refreshSession())) {
+      return syncSupabase(true);
+    }
     if (getRes.ok) {
       const rows = await getRes.json();
       if (Array.isArray(rows) && rows.length && rows[0].state_json) {
@@ -289,12 +351,18 @@
       headers: sbHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
       body: JSON.stringify({ user_id: user.id, state_json: load() })
     });
+    if (upRes.ok) {
+      try {
+        const cur = load();
+        window.DILO_LEAGUES?.syncProfile?.(cur, window.DILO_DATA?.[cur.lang]);
+      } catch {}
+    }
     return { synced: upRes.ok, user };
   }
 
   async function signUp(email, password) {
     if (!hasSupabase()) throw new Error('SUPABASE_NOT_CONFIGURED');
-    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/signup`, {
+    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/signup${authRedirectParam()}`, {
       method: 'POST',
       headers: sbHeaders(),
       body: JSON.stringify({ email, password })
@@ -306,7 +374,7 @@
       try { localStorage.setItem(SB_K, JSON.stringify(sbSession)); } catch {}
       await syncSupabase();
     }
-    return data;
+    return { ...data, needsConfirmation: !data.access_token };
   }
 
   async function signIn(email, password) {
@@ -326,7 +394,7 @@
 
   async function resetPassword(email) {
     if (!hasSupabase()) throw new Error('SUPABASE_NOT_CONFIGURED');
-    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/recover`, {
+    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/recover${authRedirectParam()}`, {
       method: 'POST',
       headers: sbHeaders(),
       body: JSON.stringify({ email })
@@ -396,6 +464,8 @@
     signInWithGoogle,
     signOut,
     syncSupabase,
+    refreshSession,
+    getAuthProviders,
     getAuthHeaders: (extra) => (sbSession?.access_token && hasSupabase() ? sbHeaders(extra) : null),
     getCloudMode: () => (sbSession?.access_token && hasSupabase() ? 'supabase' : claudeRef ? 'claude' : 'local'),
     getUser: () => sbSession?.user || null

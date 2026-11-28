@@ -32,15 +32,19 @@
 
     if (c.supabaseUrl && c.supabaseAnonKey && typeof fetch === 'function') {
       try {
-        const user = window.DILO_STORE?.getUser?.();
+        const store = window.DILO_STORE;
+        const user = store?.getUser?.();
+        const authHeaders = store?.getAuthHeaders?.({ Prefer: 'return=minimal' });
+        const headers = authHeaders || {
+          apikey: c.supabaseAnonKey,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal'
+        };
         fetch(`${c.supabaseUrl}/rest/v1/analytics_events`, {
           method: 'POST',
-          headers: {
-            apikey: c.supabaseAnonKey,
-            'Content-Type': 'application/json'
-          },
+          headers,
           body: JSON.stringify({
-            user_id: user?.id || null,
+            user_id: authHeaders && user?.id ? user.id : null,
             event_name: ev.name,
             props: ev.props
           })

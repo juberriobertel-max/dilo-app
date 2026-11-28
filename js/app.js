@@ -1491,9 +1491,9 @@
       <small style="color:var(--mut)">${mode === 'supabase' ? 'Tu progreso y liga se fusionan automáticamente entre celular y PC.' : 'Crea una cuenta gratis para guardar tu liga, estrellas y racha en la nube.'}</small>
     </div>
     ${sbOn ? `<div class="card">
-      ${user ? `<b>Sesión activa: ${esc(user.email || 'Usuario')}</b><div class="seg"><button class="btn sm" id="sbSync">↻ Sincronizar</button><button class="btn sec sm" id="sbOut">Cerrar sesión</button></div>`
-      : `<b>Cuenta en la nube (gratis)</b>
-         <button class="btn alt" id="sbGoogle">Continuar con Google</button>
+      <div class="row"><b>${user ? 'Sesión activa: ' + esc(user.email || 'Usuario') : 'Cuenta en la nube (gratis)'}</b><span class="badge" id="sbConnStatus">☁️ Verificando...</span></div>
+      ${user ? `<div class="seg"><button class="btn sm" id="sbSync">↻ Sincronizar</button><button class="btn sec sm" id="sbOut">Cerrar sesión</button></div>`
+      : `<button class="btn alt" id="sbGoogle" hidden>Continuar con Google</button>
          <input class="in" id="sbEmail" type="email" placeholder="Tu correo electrónico">
          <input class="in" id="sbPass" type="password" placeholder="Contraseña (mín. 6 caracteres)">
          <div class="seg"><button class="btn sm" id="sbIn">Entrar</button><button class="btn sec sm" id="sbUp">Crear cuenta</button></div>
@@ -1535,9 +1535,15 @@
 
     if (sbOn) {
       const sm = (t) => { if ($('#sbMsg')) $('#sbMsg').textContent = t; };
+      STORE.getAuthProviders?.().then((p) => {
+        const stEl = $('#sbConnStatus');
+        if (stEl) stEl.textContent = p.ok ? '🟢 Conectado (dilo-app)' : '🟠 Sin conexión';
+        const gBtn = $('#sbGoogle');
+        if (gBtn && p.google) gBtn.hidden = false;
+      });
       if ($('#sbGoogle')) $('#sbGoogle').onclick = () => STORE.signInWithGoogle();
       if ($('#sbIn')) $('#sbIn').onclick = async () => { try { sm('Entrando...'); await STORE.signIn($('#sbEmail').value.trim(), $('#sbPass').value); S = STORE.load(); applyTheme(); await LEAGUES.syncProfile(S, L()); account(); } catch (err) { sm(err.message); } };
-      if ($('#sbUp')) $('#sbUp').onclick = async () => { try { sm('Creando cuenta...'); await STORE.signUp($('#sbEmail').value.trim(), $('#sbPass').value); S = STORE.load(); sm('Revisa tu correo para confirmar o entra si ya inició sesión.'); } catch (err) { sm(err.message); } };
+      if ($('#sbUp')) $('#sbUp').onclick = async () => { try { sm('Creando cuenta...'); const res = await STORE.signUp($('#sbEmail').value.trim(), $('#sbPass').value); S = STORE.load(); if (!res.needsConfirmation) { await LEAGUES.syncProfile(S, L()); return account(); } sm('✓ Cuenta creada. Revisa tu correo para confirmarla y luego toca Entrar.'); } catch (err) { sm(err.message); } };
       if ($('#sbRec')) $('#sbRec').onclick = async () => { try { await STORE.resetPassword($('#sbEmail').value.trim()); sm('Te enviamos un correo para cambiar tu contraseña.'); } catch (err) { sm(err.message); } };
       if ($('#sbSync')) $('#sbSync').onclick = async () => { sm('Sincronizando...'); await STORE.syncSupabase(); S = STORE.load(); await LEAGUES.syncProfile(S, L()); sm('✓ Progreso y liga combinados.'); };
       if ($('#sbOut')) $('#sbOut').onclick = async () => { await STORE.signOut(); account(); };
