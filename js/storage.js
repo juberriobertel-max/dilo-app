@@ -1,0 +1,344 @@
+(function () {
+  const K = 'dilo_v1';
+  const SB_K = 'dilo_sb_session';
+  const cfg = () => window.DILO_CONFIG || {};
+
+  function defState() {
+    return {
+      xp: 0,
+      streak: 0,
+      last: '',
+      done: {},
+      srs: {},
+      day: '',
+      dxp: 0,
+      dmin: 0,
+      lang: 'en',
+      route: 'w',
+      level: '',
+      name: '',
+      goalMin: 15,
+      anchor: '☕ Con el café',
+      hab: { d: '', i: 0, v: 0, o: 0 },
+      rescue: '',
+      vlogs: [],
+      theme: '',
+      rate: 0.9,
+      accent: 'en-US',
+      pro: false,
+      savedHintSeen: false,
+      u: 0
+    };
+  }
+
+  function sanitize(raw) {
+    const base = defState();
+    if (!raw || typeof raw !== 'object') return base;
+    const s = { ...base, ...raw };
+    if (!s.done || typeof s.done !== 'object') s.done = {};
+    if (!s.srs || typeof s.srs !== 'object') s.srs = {};
+    if (!s.hab || typeof s.hab !== 'object') s.hab = { d: '', i: 0, v: 0, o: 0 };
+    if (!Array.isArray(s.vlogs)) s.vlogs = [];
+    return s;
+  }
+
+  function mergeStates(localRaw, remoteRaw) {
+    const a = sanitize(localRaw);
+    const b = sanitize(remoteRaw);
+    const newer = (a.u || 0) >= (b.u || 0) ? a : b;
+    const older = newer === a ? b : a;
+
+    const mergedDone = { ...older.done, ...newer.done };
+    const mergedSrs = {};
+    const keys = new Set([...Object.keys(a.srs), ...Object.keys(b.srs)]);
+    for (const k of keys) {
+      const sa = a.srs[k];
+      const sb = b.srs[k];
+      if (!sa) mergedSrs[k] = sb;
+      else if (!sb) mergedSrs[k] = sa;
+      else {
+        const win = (sa.d || 0) >= (sb.d || 0) ? sa : sb;
+        mergedSrs[k] = {
+          ...win,
+          b: Math.max(sa.b || 0, sb.b || 0),
+          n: Math.max(sa.n || 0, sb.n || 0)
+        };
+      }
+    }
+
+    const vlogMap = new Map();
+    for (const v of [...(older.vlogs || []), ...(newer.vlogs || [])]) {
+      if (!v || !v.date) continue;
+      vlogMap.set(`${v.date}|${v.prompt || ''}`, v);
+    }
+    const mergedVlogs = [...vlogMap.values()]
+      .sort((x, y) => String(x.date).localeCompare(String(y.date)))
+      .slice(-40);
+
+    const sameDay = a.day && a.day === b.day;
+    const activeDay = (newer.day || '') >= (older.day || '') ? newer.day : older.day;
+
+    return {
+      ...newer,
+      xp: Math.max(a.xp || 0, b.xp || 0),
+      streak: newer.last >= older.last ? (newer.streak || 0) : (older.streak || 0),
+      last: (newer.last || '') >= (older.last || '') ? newer.last : older.last,
+      day: activeDay,
+      dxp: sameDay ? Math.max(a.dxp || 0, b.dxp || 0) : (newer.day === activeDay ? newer.dxp : older.dxp),
+      dmin: sameDay ? Math.max(a.dmin || 0, b.dmin || 0) : (newer.day === activeDay ? newer.dmin : older.dmin),
+      done: mergedDone,
+      srs: mergedSrs,
+      vlogs: mergedVlogs,
+      hab: (newer.hab?.d || '') >= (older.hab?.d || '') ? newer.hab : older.hab,
+      pro: Boolean(a.pro || b.pro),
+      savedHintSeen: Boolean(a.savedHintSeen || b.savedHintSeen),
+      u: Math.max(a.u || 0, b.u || 0)
+    };
+  }
+
+  let state = null;
+  let claudeRef = null;
+  let syncTimer = null;
+  let sbSession = null;
+
+  function loadSessionFromStorage() {
+    try {
+      sbSession = JSON.parse(localStorage.getItem(SB_K) || 'null');
+    } catch {
+      sbSession = null;
+    }
+    // Capturar hash de retorno OAuth de Supabase (#access_token=...)
+    try {
+      if (typeof location !== 'undefined' && location.hash && location.hash.includes('access_token=')) {
+        const params = new URLSearchParams(location.hash.slice(1));
+        const access_token = params.get('access_token');
+        const refresh_token = params.get('refresh_token');
+        if (access_token) {
+          sbSession = { access_token, refresh_token, user: null };
+          localStorage.setItem(SB_K, JSON.stringify(sbSession));
+          history.replaceState(null, '', location.pathname + location.search);
+        }
+      }
+    } catch {}
+  }
+
+  function hasSupabase() {
+    const c = cfg();
+    return Boolean(c.supabaseUrl && c.supabaseAnonKey);
+  }
+
+  function sbHeaders(extra) {
+    const c = cfg();
+    const h = {
+      apikey: c.supabaseAnonKey,
+      'Content-Type': 'application/json',
+      ...(extra || {})
+    };
+    if (sbSession && sbSession.access_token) {
+      h.Authorization = `Bearer ${sbSession.access_token}`;
+    }
+    return h;
+  }
+
+  function load() {
+    if (state) return state;
+    loadSessionFromStorage();
+    let raw = null;
+    try {
+      raw = JSON.parse(localStorage.getItem(K) || 'null');
+    } catch {}
+    state = sanitize(raw);
+    return state;
+  }
+
+  function pushCloudDebounced() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      if (sbSession && hasSupabase()) {
+        syncSupabase().catch(() => {});
+      } else if (claudeRef) {
+        try {
+          claudeRef.set({ j: JSON.stringify(state), u: state.u || 0 }).catch(() => {});
+        } catch {}
+      }
+    }, 1400);
+  }
+
+  function save(next) {
+    if (next) state = sanitize(next);
+    state.u = Date.now();
+    try {
+      localStorage.setItem(K, JSON.stringify(state));
+    } catch {}
+    pushCloudDebounced();
+    return state;
+  }
+
+  function reset() {
+    state = defState();
+    save(state);
+    return state;
+  }
+
+  function exportCode() {
+    return btoa(unescape(encodeURIComponent(JSON.stringify(load()))));
+  }
+
+  function importCode(codeStr) {
+    const parsed = JSON.parse(decodeURIComponent(escape(atob(String(codeStr || '').trim()))));
+    if (!parsed || typeof parsed.xp !== 'number' || !parsed.srs) {
+      throw new Error('INVALID_CODE');
+    }
+    state = mergeStates(load(), parsed);
+    return save(state);
+  }
+
+  async function sbFetchUser() {
+    if (!hasSupabase() || !sbSession?.access_token) return null;
+    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/user`, { headers: sbHeaders() });
+    if (!res.ok) {
+      if (res.status === 401) {
+        sbSession = null;
+        try { localStorage.removeItem(SB_K); } catch {}
+      }
+      return null;
+    }
+    const user = await res.json();
+    sbSession.user = user;
+    try { localStorage.setItem(SB_K, JSON.stringify(sbSession)); } catch {}
+    return user;
+  }
+
+  async function syncSupabase() {
+    if (!hasSupabase() || !sbSession?.access_token) return { synced: false };
+    const user = sbSession.user || (await sbFetchUser());
+    if (!user?.id) return { synced: false };
+
+    const getRes = await fetch(
+      `${cfg().supabaseUrl}/rest/v1/user_progress?user_id=eq.${encodeURIComponent(user.id)}&select=state_json,updated_at`,
+      { headers: sbHeaders() }
+    );
+    if (getRes.ok) {
+      const rows = await getRes.json();
+      if (Array.isArray(rows) && rows.length && rows[0].state_json) {
+        state = mergeStates(load(), rows[0].state_json);
+        try { localStorage.setItem(K, JSON.stringify(state)); } catch {}
+      }
+    }
+
+    const upRes = await fetch(`${cfg().supabaseUrl}/rest/v1/user_progress`, {
+      method: 'POST',
+      headers: sbHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+      body: JSON.stringify({ user_id: user.id, state_json: load() })
+    });
+    return { synced: upRes.ok, user };
+  }
+
+  async function signUp(email, password) {
+    if (!hasSupabase()) throw new Error('SUPABASE_NOT_CONFIGURED');
+    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/signup`, {
+      method: 'POST',
+      headers: sbHeaders(),
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error_description || data.msg || 'Error creando cuenta');
+    if (data.access_token) {
+      sbSession = data;
+      try { localStorage.setItem(SB_K, JSON.stringify(sbSession)); } catch {}
+      await syncSupabase();
+    }
+    return data;
+  }
+
+  async function signIn(email, password) {
+    if (!hasSupabase()) throw new Error('SUPABASE_NOT_CONFIGURED');
+    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: sbHeaders(),
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error_description || data.msg || 'Correo o contraseña incorrectos');
+    sbSession = data;
+    try { localStorage.setItem(SB_K, JSON.stringify(sbSession)); } catch {}
+    await syncSupabase();
+    return data;
+  }
+
+  async function resetPassword(email) {
+    if (!hasSupabase()) throw new Error('SUPABASE_NOT_CONFIGURED');
+    const res = await fetch(`${cfg().supabaseUrl}/auth/v1/recover`, {
+      method: 'POST',
+      headers: sbHeaders(),
+      body: JSON.stringify({ email })
+    });
+    if (!res.ok) throw new Error('No se pudo enviar el correo de recuperación');
+    return true;
+  }
+
+  function signInWithGoogle() {
+    if (!hasSupabase()) return false;
+    const redirect = encodeURIComponent(location.origin + location.pathname);
+    location.href = `${cfg().supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${redirect}`;
+    return true;
+  }
+
+  async function signOut() {
+    if (hasSupabase() && sbSession?.access_token) {
+      try {
+        await fetch(`${cfg().supabaseUrl}/auth/v1/logout`, { method: 'POST', headers: sbHeaders() });
+      } catch {}
+    }
+    sbSession = null;
+    try { localStorage.removeItem(SB_K); } catch {}
+  }
+
+  async function initCloud(onSynced) {
+    if (hasSupabase() && sbSession?.access_token) {
+      try {
+        const res = await syncSupabase();
+        if (res.synced && onSynced) onSynced('supabase');
+        return;
+      } catch {}
+    }
+    try {
+      if (typeof claude === 'undefined') return;
+      const u = await claude.use('user');
+      const d = await claude.use('db');
+      if (!u || !d) return;
+      const uid = await u.id();
+      if (!uid) return;
+      const ref = d.doc('data/users/' + uid + '/dilo');
+      const sn = await ref.get();
+      claudeRef = ref;
+      if (sn.exists && sn.data()?.j) {
+        state = mergeStates(load(), JSON.parse(sn.data().j));
+        try { localStorage.setItem(K, JSON.stringify(state)); } catch {}
+      } else {
+        pushCloudDebounced();
+      }
+      if (onSynced) onSynced('claude');
+    } catch {}
+  }
+
+  window.DILO_STORE = {
+    defState,
+    mergeStates,
+    load,
+    save,
+    reset,
+    exportCode,
+    importCode,
+    initCloud,
+    hasSupabase,
+    signUp,
+    signIn,
+    resetPassword,
+    signInWithGoogle,
+    signOut,
+    syncSupabase,
+    getCloudMode: () => (sbSession?.access_token && hasSupabase() ? 'supabase' : claudeRef ? 'claude' : 'local'),
+    getUser: () => sbSession?.user || null
+  };
+})();
