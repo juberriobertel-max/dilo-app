@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dilo-cache-v8';
+const CACHE_NAME = 'dilo-cache-v9';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,8 @@ const CORE_ASSETS = [
   './config.js',
   './manifest.json',
   './assets/icon.svg',
+  './assets/sprites/dilo-sprites.svg',
+  './assets/sprites/dilo-sprites.json',
   './privacy.html',
   './terms.html',
   './data/en-lessons.js',
@@ -15,6 +17,7 @@ const CORE_ASSETS = [
   './data/extra-langs.js',
   './data/features-data.js',
   './js/storage.js',
+  './js/sprite-atlas.js',
   './js/art.js',
   './js/audio.js',
   './js/soundscape.js',

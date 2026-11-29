@@ -340,11 +340,7 @@
     } catch {}
     const list = (Array.isArray(rows) ? rows : []).map((r) => ({ name: r.display_name, avatar: r.avatar_emoji || '🦜', score: r.score || 0, isMe: r.user_id === window.DILO_STORE?.getUser()?.id }));
     if (myBest > 0 && !list.some((x) => x.isMe)) list.push({ name: myName, avatar: ctx.S.avatar || '🦜', score: myBest, isMe: true });
-    const refs = [['Sofía M.', '🦊', 91], ['Mateo R.', '🚀', 84], ['Valentina C.', '🦉', 76]];
-    for (const [n, a, sc] of refs) {
-      if (list.length < 5) list.push({ name: n, avatar: a, score: sc, isRef: true });
-    }
-    return list.sort((a, b) => b.score - a.score).slice(0, 6);
+    return list.sort((a, b) => b.score - a.score).slice(0, 10);
   }
 
   function renderWeeklyTwister(container, ctx) {
@@ -419,12 +415,14 @@
       fetchTwisterBoard(ctx, wk).then((rows) => {
         const el = $('#ttBoard', container);
         if (!el) return;
-        el.innerHTML = rows.map((r, i) => `<div class="lb-row ${r.isMe ? 'me' : ''}">
-          <span class="lb-rank">${i < 3 ? ['🥇', '🥈', '🥉'][i] : '#' + (i + 1)}</span>
-          <span style="font-size:1.25rem">${esc(r.avatar)}</span>
-          <div style="flex:1"><b>${esc(r.name)}${r.isMe ? ' (Tú)' : ''}</b>${r.isRef ? ' <small style="color:var(--mut)">· Referencia</small>' : ''}</div>
-          <b>${r.score}%</b>
-        </div>`).join('');
+        el.innerHTML = rows.length
+          ? rows.map((r, i) => `<div class="lb-row ${r.isMe ? 'me' : ''}">
+              <span class="lb-rank">${i < 3 ? ['🥇', '🥈', '🥉'][i] : '#' + (i + 1)}</span>
+              <span style="font-size:1.25rem">${esc(r.avatar)}</span>
+              <div style="flex:1"><b>${esc(r.name)}${r.isMe ? ' (Tú)' : ''}</b></div>
+              <b>${r.score}%</b>
+            </div>`).join('')
+          : '<div class="ant-empty-note">Aún no hay puntajes esta semana. ¡Graba el trabalenguas para inaugurar el podio real!</div>';
       });
     };
     loadBoard();

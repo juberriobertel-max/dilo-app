@@ -88,6 +88,7 @@
             <div style="flex:1"><b>${esc(m.name)}${m.isMe ? ' (Tú)' : ''}</b><small style="display:block;color:var(--mut)">🔥 ${m.streak} · ${m.xp} XP</small></div>
             <b>${m.score} pts</b>
           </div>`).join('')}
+          ${members.length <= 1 ? '<div class="ant-empty-note">Comparte el código o enlace del club para invitar miembros reales.</div>' : ''}
         </div>
       </div>`;
 
@@ -146,11 +147,6 @@
     if (!members.some((m) => m.isMe)) {
       members.push({ name: me.name, avatar: me.avatar, score: me.sk.score, xp: ctx.S.xp || 0, streak: ctx.S.streak || 0, isMe: true });
     }
-    if (members.length < 4) {
-      for (const [n, a, sc, xp, st] of [['Camila D.', '🐬', 740, 420, 6], ['Mateo R.', '🚀', 510, 290, 4], ['Sofía M.', '🦊', 320, 180, 3]]) {
-        if (members.length < 5) members.push({ name: n, avatar: a, score: sc, xp, streak: st, isMe: false });
-      }
-    }
     members.sort((a, b) => b.score - a.score);
     draw();
   }
@@ -184,7 +180,7 @@
       </div>
       <div class="card">
         <b>🎧 Muro de estudio</b>
-        ${visible.map((n, idx) => `<div class="kp" style="flex-direction:column;align-items:stretch;gap:6px">
+        ${visible.length ? visible.map((n, idx) => `<div class="kp" style="flex-direction:column;align-items:stretch;gap:6px">
           <div class="row">
             <span>${esc(n.avatar)} <b>${esc(n.name)}</b> <small style="color:var(--mut)">${n.pron_score ? `· Voz ${n.pron_score}%` : ''}</small></span>
             <button class="chip" data-vnsp="${idx}">🔊 Escuchar</button>
@@ -194,7 +190,7 @@
             <small style="color:var(--mut)">Tema: ${esc(n.prompt || 'Libre')}</small>
             <button class="lnk" style="padding:0" data-vnrep="${idx}">Responder ↩</button>
           </div>
-        </div>`).join('')}
+        </div>`).join('') : '<div class="ant-empty-note">Aún no hay notas de voz en este club. ¡Graba y publica la primera!</div>'}
       </div>`;
 
       $('#vnPrompt', container).onchange = (e) => { chosenPrompt = e.target.value; };
@@ -276,12 +272,6 @@
     } catch {}
     for (const ln of [...(ctx.S.voiceNotes || [])].reverse()) {
       if (!notes.some((x) => x.transcript === ln.transcript && x.name === ln.name)) notes.push(ln);
-    }
-    if (!notes.length) {
-      notes = [
-        { user_id: 'sample_1', name: 'Sofía M.', avatar: '🦊', prompt: prompts[0], transcript: 'Today I practiced minimal pairs with coffee and walked my dog.', pron_score: 88 },
-        { user_id: 'sample_2', name: 'Lucas P.', avatar: '⚡', prompt: prompts[1], transcript: 'I love tacos and grilled chicken with rice!', pron_score: 84 }
-      ];
     }
     draw();
   }
