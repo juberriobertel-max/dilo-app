@@ -108,16 +108,9 @@
     }
   }
 
-  const SAMPLE_RIVALS = [
-    ['Sofía M.', '🦊'], ['Mateo R.', '🚀'], ['Valentina C.', '🦉'], ['Lucas P.', '⚡'],
-    ['Camila D.', '🐬'], ['Sebastián G.', '🎯'], ['Isabella V.', '🦁'], ['Andrés T.', '🎸'],
-    ['Mariana L.', '🌟'], ['Diego H.', '🧭']
-  ];
-
   async function fetchLeaderboard(state, langData) {
     const sk = computeSkill(state, langData);
     const tier = sk.tier;
-    const nextMin = sk.nextTier ? sk.nextTier.min : tier.min + 400;
     const myName = (state?.name || window.DILO_STORE?.getUser()?.email?.split('@')[0] || 'Tú').slice(0, 24);
     const myId = window.DILO_STORE?.getUser()?.id || 'local_me';
 
@@ -143,8 +136,7 @@
       score: r.skill_score || 0,
       speakingAvg: r.speaking_avg || 0,
       streak: r.streak || 0,
-      isMe: r.user_id === myId,
-      isBot: false
+      isMe: r.user_id === myId
     }));
 
     if (!list.some((x) => x.isMe)) {
@@ -155,32 +147,12 @@
         score: sk.score,
         speakingAvg: sk.speakingAvg,
         streak: state?.streak || 0,
-        isMe: true,
-        isBot: false
+        isMe: true
       });
-    }
-
-    const span = Math.max(80, nextMin - tier.min - 20);
-    let idx = 0;
-    while (list.length < 10 && idx < SAMPLE_RIVALS.length) {
-      const [rName, rAvatar] = SAMPLE_RIVALS[idx];
-      const frac = 0.9 - idx * 0.085;
-      const botScore = Math.max(tier.min + 15, Math.round(tier.min + span * frac));
-      list.push({
-        id: `bot_${tier.id}_${idx}`,
-        name: rName,
-        avatar: rAvatar,
-        score: botScore,
-        speakingAvg: Math.min(96, 58 + sk.tierIndex * 5 + (9 - idx)),
-        streak: 2 + ((idx * 3) % 14),
-        isMe: false,
-        isBot: true
-      });
-      idx++;
     }
 
     list.sort((a, b) => b.score - a.score);
-    return { skill: sk, rows: list.slice(0, 12), isLive };
+    return { skill: sk, rows: list.slice(0, 20), isLive };
   }
 
   window.DILO_LEAGUES = {
