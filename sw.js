@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dilo-cache-v7';
+const CACHE_NAME = 'dilo-cache-v8';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -13,14 +13,19 @@ const CORE_ASSETS = [
   './data/en-speaking.js',
   './data/en-bridge.js',
   './data/extra-langs.js',
+  './data/features-data.js',
   './js/storage.js',
   './js/art.js',
   './js/audio.js',
+  './js/soundscape.js',
   './js/pronunciation.js',
   './js/progression.js',
   './js/leagues.js',
   './js/analytics.js',
   './js/reminders.js',
+  './js/features-audio.js',
+  './js/features-games.js',
+  './js/features-community.js',
   './js/app.js'
 ];
 

@@ -40,6 +40,18 @@
       deviceVoiceMap: {},
       pro: false,
       savedHintSeen: false,
+      stamps: {},
+      realMoments: [],
+      doneChallenges: {},
+      twisterBest: {},
+      clubCode: '',
+      voiceNotes: [],
+      blockedUsers: [],
+      rulesAccepted: false,
+      zenMode: false,
+      restWeek: '',
+      spokenCount: 0,
+      gamesDone: {},
       u: 0
     };
   }
@@ -60,6 +72,18 @@
     s.ttsMode = s.ttsMode === 'device' ? 'device' : 'neural';
     if (!s.voiceMap || typeof s.voiceMap !== 'object' || Array.isArray(s.voiceMap)) s.voiceMap = {};
     if (!s.deviceVoiceMap || typeof s.deviceVoiceMap !== 'object' || Array.isArray(s.deviceVoiceMap)) s.deviceVoiceMap = {};
+    if (!s.stamps || typeof s.stamps !== 'object' || Array.isArray(s.stamps)) s.stamps = {};
+    if (!Array.isArray(s.realMoments)) s.realMoments = [];
+    if (!s.doneChallenges || typeof s.doneChallenges !== 'object' || Array.isArray(s.doneChallenges)) s.doneChallenges = {};
+    if (!s.twisterBest || typeof s.twisterBest !== 'object' || Array.isArray(s.twisterBest)) s.twisterBest = {};
+    if (typeof s.clubCode !== 'string') s.clubCode = '';
+    if (!Array.isArray(s.voiceNotes)) s.voiceNotes = [];
+    if (!Array.isArray(s.blockedUsers)) s.blockedUsers = [];
+    s.rulesAccepted = Boolean(s.rulesAccepted);
+    s.zenMode = Boolean(s.zenMode);
+    if (typeof s.restWeek !== 'string') s.restWeek = '';
+    s.spokenCount = Math.max(0, Number(s.spokenCount) || 0);
+    if (!s.gamesDone || typeof s.gamesDone !== 'object' || Array.isArray(s.gamesDone)) s.gamesDone = {};
     if (!LEAGUE_ORDER.includes(s.bestLeague)) s.bestLeague = 'bronze';
     if (!s.avatar) s.avatar = '🦜';
     if (raw.onboarded == null && ((raw.xp || 0) > 0 || Object.keys(s.done).length > 0)) {
@@ -151,6 +175,18 @@
       deviceVoiceMap: { ...older.deviceVoiceMap, ...newer.deviceVoiceMap },
       pro: Boolean(a.pro || b.pro),
       savedHintSeen: Boolean(a.savedHintSeen || b.savedHintSeen),
+      stamps: { ...older.stamps, ...newer.stamps },
+      realMoments: [...new Map([...(older.realMoments || []), ...(newer.realMoments || [])].filter(Boolean).map((m) => [m.id || `${m.date}|${m.note}`, m])).values()].slice(-50),
+      doneChallenges: { ...older.doneChallenges, ...newer.doneChallenges },
+      twisterBest: maxObjNums(older.twisterBest, newer.twisterBest),
+      clubCode: newer.clubCode || older.clubCode || '',
+      voiceNotes: (newer.voiceNotes?.length ? newer.voiceNotes : older.voiceNotes).slice(-30),
+      blockedUsers: [...new Set([...(older.blockedUsers || []), ...(newer.blockedUsers || [])])],
+      rulesAccepted: Boolean(a.rulesAccepted || b.rulesAccepted),
+      zenMode: Boolean(newer.zenMode),
+      restWeek: newer.restWeek >= older.restWeek ? newer.restWeek : older.restWeek,
+      spokenCount: Math.max(a.spokenCount || 0, b.spokenCount || 0),
+      gamesDone: { ...older.gamesDone, ...newer.gamesDone },
       u: Math.max(a.u || 0, b.u || 0)
     };
   }
