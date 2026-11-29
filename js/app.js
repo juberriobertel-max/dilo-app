@@ -109,6 +109,7 @@
     timers.forEach(clearTimeout); timers.clear();
     intervals.forEach(clearInterval); intervals.clear();
     AUDIO.cancel();
+    if (window.DILO_SOUNDSCAPE) window.DILO_SOUNDSCAPE.stop();
     stopMedia();
     app.onclick = null;
   }
@@ -147,14 +148,25 @@
     return c.sort((a, b) => (x[b] || 0) - (x[a] || 0))[0];
   };
 
-  let curTab = 'hoy', editHabit = false, inputFilter = 'all', inputOther = false;
+  let curTab = 'hoy', editHabit = false, inputMode = 'stories', inputFilter = 'all', inputOther = false;
   let speakMode = 'shadow', shadowPackId = '', shadowIdx = 0, shadowRecUrl = null;
   let vlogFilter = 'all', vlogPromptId = '', vlogUrl = null;
-  let sceneMode = 'guided', bridgeSec = 'cog', showSaveModal = false, pathNotice = '';
+  let sceneMode = 'guided', bridgeCat = 'games', bridgeGame = 'detective', bridgeSec = 'cog', worldSec = 'map', realSec = 'challenges', commMode = 'leagues', showSaveModal = false, pathNotice = '';
+
+  const getCtx = () => ({
+    get S() { return S; },
+    L, ALL, langTag, esc, day, isoWeek, sh, speak,
+    AUDIO, ART, PRON, PROG, LEAGUES, STORE,
+    awardProgress, recordPronScore, renderPronResult, renderTab,
+    setTO, setIV, stopMedia,
+    setActiveSR: (r) => { activeSR = r; },
+    setActiveRec: (r) => { activeRec = r; },
+    setActiveStream: (s) => { activeStream = s; }
+  });
 
   function streakDisplay() {
     const t = day(), y = day(1), d2 = day(2), wk = isoWeek(t);
-    if (S.last === t || S.last === y) return { n: S.streak, canRescue: false };
+    if (S.last === t || S.last === y || S.restWeek === wk) return { n: S.streak, canRescue: false };
     if (S.last === d2 && S.streak > 0 && S.rescue !== wk) return { n: S.streak, canRescue: true };
     return { n: 0, canRescue: false };
   }
@@ -162,6 +174,7 @@
   function recordPronScore(score) {
     if (typeof score !== 'number' || Number.isNaN(score)) return;
     S.pronHistory = (S.pronHistory || []).concat([Math.max(0, Math.min(100, Math.round(score)))]).slice(-30);
+    S.spokenCount = (S.spokenCount || 0) + 1;
     STORE.save(S);
     LEAGUES.syncProfile(S, L());
   }
@@ -215,8 +228,8 @@
     return `<div class="hd">
       <div class="logo">dilo<span class="logo-dot"></span></div>
       <div class="st">
-        <span class="stat-pill streak" title="${sd.canRescue ? 'Escudo listo: practica hoy para salvar tu racha' : 'Racha actual'}">${ART.icon('flame', 16)} ${sd.n}${sd.canRescue ? '🛡️' : ''}</span>
-        <button class="stat-pill lgbtn js-ligas" id="goLigas" title="Liga ${esc(sk.tier.name)} (${sk.score} pts)">${ART.leagueBadge(sk.tier.id, 22)}<span>${esc(sk.tier.name)}</span></button>
+        ${S.zenMode ? `<span class="badge">🌿 Zen</span>` : `<span class="stat-pill streak" title="${sd.canRescue ? 'Escudo listo: practica hoy para salvar tu racha' : 'Racha actual'}">${ART.icon('flame', 16)} ${sd.n}${sd.canRescue ? '🛡️' : ''}</span>
+        <button class="stat-pill lgbtn js-ligas" id="goLigas" title="Liga ${esc(sk.tier.name)} (${sk.score} pts)">${ART.leagueBadge(sk.tier.id, 22)}<span>${esc(sk.tier.name)}</span></button>`}
         <button class="iconbtn js-thm" id="thm" aria-label="Cambiar tema">${ART.icon(isDark ? 'sun' : 'moon', 17)}</button>
         <button class="iconbtn js-acc" id="acc" aria-label="Mi cuenta">${ART.icon('user', 17)}</button>
       </div>
@@ -226,10 +239,10 @@
   function navHtml() {
     const tabs = [
       ['hoy', ART.icon('map', 19), 'Aprender'],
-      ['input', ART.icon('headphones', 19), 'Historias'],
+      ['input', ART.icon('headphones', 19), 'Oído'],
       ['hablar', ART.icon('mic', 19), 'Hablar'],
-      ['ligas', ART.icon('trophy', 19), 'Ligas'],
-      ['puente', ART.icon('bridge', 19), 'Puente']
+      ['puente', ART.icon('sparkles', 19), 'Juegos'],
+      ['ligas', ART.icon('trophy', 19), 'Comunidad']
     ];
     return `<nav class="bnav" aria-label="Navegación principal"><div class="bnav-in">${tabs.map(([id, ic, lb]) => `<button class="ntab ${curTab === id ? 'on' : ''}" data-tab="${id}">${ic}<span>${lb}</span></button>`).join('')}</div></nav>`;
   }
@@ -237,10 +250,10 @@
   function sidebarHtml() {
     const tabs = [
       ['hoy', ART.icon('map', 19), 'Aprender'],
-      ['input', ART.icon('headphones', 19), 'Historias'],
-      ['hablar', ART.icon('mic', 19), 'Hablar'],
-      ['ligas', ART.icon('trophy', 19), 'Ligas'],
-      ['puente', ART.icon('bridge', 19), 'Puente']
+      ['input', ART.icon('headphones', 19), 'Oído y Escucha'],
+      ['hablar', ART.icon('mic', 19), 'Hablar y Fluidez'],
+      ['puente', ART.icon('sparkles', 19), 'Juegos y Mundo'],
+      ['ligas', ART.icon('trophy', 19), 'Comunidad y Club']
     ];
     const isDark = document.documentElement.dataset.theme === 'dark';
     const langObj = L();
@@ -279,7 +292,11 @@
           <div class="radial-progress text-primary" role="progressbar" aria-valuenow="${pct}" style="--value:${pct};--size:4.4rem;--thickness:6px">${pct}%</div>
         </div>
       </div>
-      <div class="rail-card">
+      ${S.zenMode ? `<div class="rail-card">
+        <div class="row"><b>🌿 Modo Zen activo</b><span class="badge">Sin presión</span></div>
+        <small style="color:var(--mut)">Rankings y contadores pausados para estudiar en calma.</small>
+        <button class="btn sec sm js-ligas" style="width:100%">Ajustes de bienestar</button>
+      </div>` : `<div class="rail-card">
         <div class="row">
           <div style="display:flex;align-items:center;gap:10px">
             ${ART.leagueBadge(sk.tier.id, 44)}
@@ -292,7 +309,7 @@
         <progress class="progress progress-primary w-full dilo-prog" value="${sk.pctToNext}" max="100"></progress>
         <small style="color:var(--mut)">${sk.nextTier ? `Te faltan ${sk.pointsNeeded} pts para ${esc(sk.nextTier.name)}` : '👑 Liga máxima'}</small>
         <button class="btn sec sm js-ligas" style="width:100%">Ver clasificación</button>
-      </div>
+      </div>`}
       <div class="rail-card">
         <div class="row"><b>🎙️ Narrador</b><span class="badge">${vi.isNeural ? 'Neural HD' : 'Local'}</span></div>
         <small style="color:var(--mut)">Voz activa: <b>${esc(vi.primaryName)}</b> (${esc(langTag())})</small>
@@ -557,6 +574,13 @@
     </div>
 
     ${S.lang === 'en' ? `<div class="routes"><button class="rt ${R === 'w' ? 'on' : ''}" data-r="w"><b>💼 Vida y trabajo</b><small>Viajes, oficina y B2</small></button><button class="rt ${R === 'c' ? 'on' : ''}" data-r="c"><b>🎧 Cultura y redes</b><small>Series, slang y charlas</small></button></div>` : ''}
+    <div class="impact-strip" aria-label="Prácticas de mayor impacto">
+      <button class="chip" data-quick="pairs">👂 Pares mínimos</button>
+      <button class="chip" data-quick="detective">🕵️ Detective</button>
+      <button class="chip" data-quick="swipe">🃏 Amigo/Falso</button>
+      <button class="chip" data-quick="colloc">🧩 Colocaciones</button>
+      <button class="chip" data-quick="challenges">🌍 Retos reales</button>
+    </div>
     ${pathNotice ? `<div class="alert dilo-alert warn animate__animated animate__headShake" id="pathNotice">${esc(pathNotice)}</div>` : ''}
 
     ${flow.map((u) => `
@@ -636,6 +660,15 @@
       const gm = e.target.closest('[data-gm]'); if (gm) { S.goalMin = +gm.dataset.gm; STORE.save(S); return home(); }
       const anc = e.target.closest('[data-anc]'); if (anc) { S.anchor = anc.dataset.anc; STORE.save(S); return home(); }
       const rt = e.target.closest('[data-r]'); if (rt) { S.route = rt.dataset.r; pathNotice = ''; STORE.save(S); return home(); }
+      const qk = e.target.closest('[data-quick]');
+      if (qk) {
+        const w = qk.dataset.quick;
+        if (w === 'pairs') { curTab = 'input'; inputMode = 'pairs'; return renderTab(); }
+        if (w === 'detective') { curTab = 'puente'; bridgeCat = 'games'; bridgeGame = 'detective'; return renderTab(); }
+        if (w === 'swipe') { curTab = 'puente'; bridgeCat = 'games'; bridgeGame = 'swipe'; return renderTab(); }
+        if (w === 'colloc') { curTab = 'puente'; bridgeCat = 'games'; bridgeGame = 'colloc'; return renderTab(); }
+        if (w === 'challenges') { curTab = 'puente'; bridgeCat = 'real'; realSec = 'challenges'; return renderTab(); }
+      }
     };
   }
 
@@ -987,7 +1020,32 @@
     curTab = 'input';
     const R = S.lang === 'en' ? (S.route || 'w') : '*', i1 = PROG.getUnlockedCefr(S, S.lang, L());
     const sts = (L().stories || []).filter((s) => (inputOther || s.r === '*' || s.r === R) && (inputFilter === 'all' || (inputFilter === 'i1' ? s.lv === i1 : s.lv === inputFilter)));
-    renderPage(`<div class="goal"><b>🎧 Input comprensible (${esc(L().n)})</b><small style="color:var(--mut)">Escucha primero sin leer y deduce por contexto. Completa historias para desbloquear las siguientes.</small></div>
+    const subNav = `<div class="subbar">
+      ${[
+        ['stories', '📖 Historias'],
+        ['pairs', '👂 Pares mínimos'],
+        ['noise', '☕ Ruido real'],
+        ['speed', '⚡ Velocidad'],
+        ['handsfree', '🚌 Manos libres'],
+        ['night', '🌙 Nocturna']
+      ].map(([k, lb]) => `<button class="chip ${inputMode === k ? 'on' : ''}" data-im="${k}">${lb}</button>`).join('')}
+    </div>`;
+
+    if (inputMode !== 'stories') {
+      renderPage(`${subNav}<div id="audioFeatBody"></div>`, { focus: false });
+      document.querySelectorAll('[data-im]').forEach((b) => b.onclick = () => { inputMode = b.dataset.im; tabInput(); });
+      const box = $('#audioFeatBody'), ctx = getCtx(), FA = window.DILO_FEAT_AUDIO;
+      if (FA && box) {
+        if (inputMode === 'pairs') FA.renderMinimalPairs(box, ctx);
+        else if (inputMode === 'noise') FA.renderNoiseDrill(box, ctx);
+        else if (inputMode === 'speed') FA.renderSpeedRamp(box, ctx);
+        else if (inputMode === 'handsfree') FA.renderHandsFree(box, ctx);
+        else if (inputMode === 'night') FA.renderNightMode(box, ctx);
+      }
+      return;
+    }
+
+    renderPage(`${subNav}<div class="goal"><b>🎧 Input comprensible (${esc(L().n)})</b><small style="color:var(--mut)">Escucha primero sin leer y deduce por contexto. Completa historias para desbloquear las siguientes.</small></div>
     <div class="pillrow">
       ${[['all', 'Todas'], ['i1', '⭐ Tu nivel (' + i1 + ')'], ['A1', 'A1'], ['A2', 'A2'], ['B1', 'B1'], ['B2', 'B2']].map(([k, lb]) => `<button class="chip ${inputFilter === k ? 'on' : ''}" data-inf="${k}">${esc(lb)}</button>`).join('')}
       ${S.lang === 'en' ? `<button class="chip ${inputOther ? 'on' : ''}" id="inoth">${inputOther ? 'Todas las rutas' : 'Solo mi ruta'}</button>` : ''}
@@ -1002,6 +1060,7 @@
       </button>`;
     }).join('') : '<div class="card"><small>No hay historias en este filtro.</small></div>'}`, { focus: false });
     app.onclick = (e) => {
+      const im = e.target.closest('[data-im]'); if (im) { inputMode = im.dataset.im; return tabInput(); }
       const st = e.target.closest('[data-st]');
       if (st) {
         if (st.dataset.ul !== '1') {
@@ -1106,17 +1165,23 @@
 
   function tabHablar() {
     curTab = 'hablar'; startSessionTimer();
-    renderPage(`<div class="seg3">
-      <button class="btn sm ${speakMode === 'shadow' ? '' : 'sec'}" id="m_sh">🔁 Pronunciación</button>
-      <button class="btn sm ${speakMode === 'scenes' ? '' : 'sec'}" id="m_sc">🎭 Escenas</button>
-      <button class="btn sm ${speakMode === 'vlog' ? '' : 'sec'}" id="m_vl">🗣️ Diario</button>
+    renderPage(`<div class="subbar">
+      <button class="chip ${speakMode === 'shadow' ? 'on' : ''}" id="m_sh">🔁 Pronunciación</button>
+      <button class="chip ${speakMode === 'scenes' ? 'on' : ''}" id="m_sc">🎭 Escenas</button>
+      <button class="chip ${speakMode === 'blind' ? 'on' : ''}" id="m_bl">🙈 A ciegas</button>
+      <button class="chip ${speakMode === 'twister' ? 'on' : ''}" id="m_tt">👅 Trabalenguas</button>
+      <button class="chip ${speakMode === 'vlog' ? 'on' : ''}" id="m_vl">🗣️ Diario</button>
     </div>
     <div id="speakBody"></div>`, { focus: false });
     $('#m_sh').onclick = () => { stopMedia(); speakMode = 'shadow'; renderTab(); };
     $('#m_sc').onclick = () => { stopMedia(); speakMode = 'scenes'; renderTab(); };
+    $('#m_bl').onclick = () => { stopMedia(); speakMode = 'blind'; renderTab(); };
+    $('#m_tt').onclick = () => { stopMedia(); speakMode = 'twister'; renderTab(); };
     $('#m_vl').onclick = () => { stopMedia(); speakMode = 'vlog'; renderTab(); };
     if (speakMode === 'shadow') renderShadow();
     else if (speakMode === 'scenes') renderScenesInHablar();
+    else if (speakMode === 'blind') window.DILO_FEAT_AUDIO?.renderBlindChat($('#speakBody'), getCtx());
+    else if (speakMode === 'twister') window.DILO_FEAT_AUDIO?.renderWeeklyTwister($('#speakBody'), getCtx());
     else renderVlog();
   }
 
@@ -1457,9 +1522,46 @@
 
   function tabLigas() {
     curTab = 'ligas';
+    const subNav = `<div class="subbar">
+      ${[
+        ['leagues', '🏆 Ligas'],
+        ['clubs', '🎯 Clubes'],
+        ['notes', '🎙️ Notas voz'],
+        ['tables', '🪑 Mesas 5m'],
+        ['wrapped', '🎁 Wrapped'],
+        ['wellbeing', '🌿 Bienestar']
+      ].map(([k, lb]) => `<button class="chip ${commMode === k ? 'on' : ''}" data-cm="${k}">${lb}</button>`).join('')}
+    </div>`;
+
+    if (commMode !== 'leagues') {
+      renderPage(`${subNav}<div id="commBody"></div>`, { focus: false });
+      document.querySelectorAll('[data-cm]').forEach((b) => b.onclick = () => { commMode = b.dataset.cm; tabLigas(); });
+      const box = $('#commBody'), ctx = getCtx(), FC = window.DILO_FEAT_COMMUNITY;
+      if (FC && box) {
+        if (commMode === 'clubs') FC.renderClubs(box, ctx);
+        else if (commMode === 'notes') FC.renderVoiceNotes(box, ctx);
+        else if (commMode === 'tables') FC.renderConvTables(box, ctx);
+        else if (commMode === 'wrapped') FC.renderWrapped(box, ctx);
+        else if (commMode === 'wellbeing') FC.renderWellbeing(box, ctx);
+      }
+      return;
+    }
+
+    if (S.zenMode) {
+      renderPage(`${subNav}<div class="card" style="text-align:center;align-items:center">
+        ${ART.mascot('happy', 64)}
+        <b>🌿 Modo sin presión (Zen) activado</b>
+        <small style="color:var(--mut)">Ocultamos rankings y puntos competitivos para que practiques a tu propio ritmo.</small>
+        <button class="btn sec sm" id="zenOff">Ver ligas de nuevo</button>
+      </div>`, { focus: false });
+      document.querySelectorAll('[data-cm]').forEach((b) => b.onclick = () => { commMode = b.dataset.cm; tabLigas(); });
+      if ($('#zenOff')) $('#zenOff').onclick = () => { S.zenMode = false; STORE.save(S); tabLigas(); };
+      return;
+    }
+
     const sk = LEAGUES.computeSkill(S, L());
     const drawBoard = (rowsHtml) => {
-      renderPage(`<div class="league-hero">
+      renderPage(`${subNav}<div class="league-hero">
         ${ART.leagueBadge(sk.tier.id, 78)}
         <h1 style="margin:0;font-size:1.55rem">Liga ${esc(sk.tier.name)}</h1>
         <small style="color:var(--mut)">${esc(sk.tier.tag)} · <b>${sk.score} pts</b> de habilidad</small>
@@ -1490,12 +1592,13 @@
         <div class="row"><b>🏆 Clasificación · ${esc(sk.tier.name)}</b>${STORE.getCloudMode() === 'supabase' ? '<span class="badge">☁️ En vivo</span>' : '<button class="chip" id="lgLogin">Guardar en la nube</button>'}</div>
         <div class="lb-list" id="lbList">${rowsHtml}</div>
       </div>`, { focus: false });
+      document.querySelectorAll('[data-cm]').forEach((b) => b.onclick = () => { commMode = b.dataset.cm; tabLigas(); });
       if ($('#lgLogin')) $('#lgLogin').onclick = account;
     };
 
     drawBoard('<small style="color:var(--mut)">Cargando clasificación...</small>');
     LEAGUES.fetchLeaderboard(S, L()).then(({ rows }) => {
-      if (curTab !== 'ligas') return;
+      if (curTab !== 'ligas' || commMode !== 'leagues') return;
       const html = rows.map((r, i) => `<div class="lb-row ${r.isMe ? 'me' : ''}">
         <span class="lb-rank">${i < 3 ? ['🥇', '🥈', '🥉'][i] : '#' + (i + 1)}</span>
         <span style="font-size:1.3rem">${esc(r.avatar)}</span>
@@ -1510,16 +1613,68 @@
   function tabPuente() {
     curTab = 'puente'; startSessionTimer();
     const lang = L();
-    renderPage(`<div class="goal"><b>🌉 Puente Español → ${esc(lang.n)}</b><small style="color:var(--mut)">Usa lo que ya sabes en español para multiplicar vocabulario y evitar falsos amigos.</small></div>
-    <div class="pillrow">
-      <button class="chip ${bridgeSec === 'cog' ? 'on' : ''}" data-bs="cog">✨ Cognados</button>
-      <button class="chip ${bridgeSec === 'ff' ? 'on' : ''}" data-bs="ff">⚠️ Falsos amigos</button>
-      <button class="chip ${bridgeSec === 'chp' ? 'on' : ''}" data-bs="chp">🔄 Cambios de chip</button>
-      <button class="chip ${bridgeSec === 'surv' ? 'on' : ''}" data-bs="surv">🆘 Top 30</button>
-    </div>
-    <div id="bBody"></div>`, { focus: false });
+    const catNav = `<div class="seg4">
+      <button class="btn sm ${bridgeCat === 'games' ? '' : 'sec'}" data-bc="games">🧠 Juegos</button>
+      <button class="btn sm ${bridgeCat === 'bridge' ? '' : 'sec'}" data-bc="bridge">🌉 Puente</button>
+      <button class="btn sm ${bridgeCat === 'world' ? '' : 'sec'}" data-bc="world">🗺️ Mundo</button>
+      <button class="btn sm ${bridgeCat === 'real' ? '' : 'sec'}" data-bc="real">🌍 Real</button>
+    </div>`;
+
+    let subNav = '';
+    if (bridgeCat === 'games') {
+      subNav = `<div class="subbar">${[
+        ['detective', '🕵️ Detective'], ['swipe', '🃏 Amigo/Falso'], ['predict', '🔮 Predice'],
+        ['formal', '👔 Tono'], ['blocks', '🧱 Bloques'], ['colloc', '🧩 Colocaciones'], ['three', '🎭 3 Formas']
+      ].map(([k, lb]) => `<button class="chip ${bridgeGame === k ? 'on' : ''}" data-bg="${k}">${lb}</button>`).join('')}</div>`;
+    } else if (bridgeCat === 'world') {
+      subNav = `<div class="subbar">${[
+        ['map', '🗺️ Mapa'], ['passport', '🛂 Pasaporte'], ['city', '🧳 Un día en...'],
+        ['idioms', '📜 Modismos'], ['jokes', '😄 Chistes']
+      ].map(([k, lb]) => `<button class="chip ${worldSec === k ? 'on' : ''}" data-ws="${k}">${lb}</button>`).join('')}</div>`;
+    } else if (bridgeCat === 'real') {
+      subNav = `<div class="subbar">${[
+        ['challenges', '🌍 Retos'], ['journal', '📔 Diario real'], ['recipes', '🍳 Recetas'], ['subtitles', '📺 Subtítulos']
+      ].map(([k, lb]) => `<button class="chip ${realSec === k ? 'on' : ''}" data-rs="${k}">${lb}</button>`).join('')}</div>`;
+    } else {
+      subNav = `<div class="goal"><b>🌉 Puente Español → ${esc(lang.n)}</b><small style="color:var(--mut)">Usa lo que ya sabes en español para multiplicar vocabulario y evitar falsos amigos.</small></div>
+      <div class="pillrow">
+        <button class="chip ${bridgeSec === 'cog' ? 'on' : ''}" data-bs="cog">✨ Cognados</button>
+        <button class="chip ${bridgeSec === 'ff' ? 'on' : ''}" data-bs="ff">⚠️ Falsos amigos</button>
+        <button class="chip ${bridgeSec === 'chp' ? 'on' : ''}" data-bs="chp">🔄 Cambios de chip</button>
+        <button class="chip ${bridgeSec === 'surv' ? 'on' : ''}" data-bs="surv">🆘 Top 30</button>
+      </div>`;
+    }
+
+    renderPage(`${catNav}${subNav}<div id="bBody"></div>`, { focus: false });
+    document.querySelectorAll('[data-bc]').forEach((b) => b.onclick = () => { bridgeCat = b.dataset.bc; tabPuente(); });
+    document.querySelectorAll('[data-bg]').forEach((b) => b.onclick = () => { bridgeGame = b.dataset.bg; tabPuente(); });
+    document.querySelectorAll('[data-ws]').forEach((b) => b.onclick = () => { worldSec = b.dataset.ws; tabPuente(); });
+    document.querySelectorAll('[data-rs]').forEach((b) => b.onclick = () => { realSec = b.dataset.rs; tabPuente(); });
     document.querySelectorAll('[data-bs]').forEach((b) => b.onclick = () => { bridgeSec = b.dataset.bs; tabPuente(); });
-    const bb = $('#bBody');
+    const bb = $('#bBody'), FG = window.DILO_FEAT_GAMES, ctx = getCtx();
+
+    if (bridgeCat === 'games' && FG) {
+      if (bridgeGame === 'detective') return FG.renderDetective(bb, ctx);
+      if (bridgeGame === 'swipe') return FG.renderFriendSwipe(bb, ctx);
+      if (bridgeGame === 'predict') return FG.renderPredictNext(bb, ctx);
+      if (bridgeGame === 'formal') return FG.renderFormalInformal(bb, ctx);
+      if (bridgeGame === 'blocks') return FG.renderSentenceBlocks(bb, ctx);
+      if (bridgeGame === 'colloc') return FG.renderCollocations(bb, ctx);
+      return FG.renderThreeForms(bb, ctx);
+    }
+    if (bridgeCat === 'world' && FG) {
+      if (worldSec === 'map') return FG.renderWorldMap(bb, ctx);
+      if (worldSec === 'passport') return FG.renderPassport(bb, ctx);
+      if (worldSec === 'city') return FG.renderCityWalk(bb, ctx);
+      if (worldSec === 'idioms') return FG.renderIdioms(bb, ctx);
+      return FG.renderJokes(bb, ctx);
+    }
+    if (bridgeCat === 'real' && FG) {
+      if (realSec === 'challenges') return FG.renderDailyChallenges(bb, ctx);
+      if (realSec === 'journal') return FG.renderRealJournal(bb, ctx);
+      if (realSec === 'recipes') return FG.renderRecipes(bb, ctx);
+      return FG.renderSubtitles(bb, ctx);
+    }
 
     if (bridgeSec === 'cog') {
       const cogs = lang.cognates || [];
@@ -1703,6 +1858,8 @@
       if (sec && ['cog', 'ff', 'chp', 'surv'].includes(sec)) bridgeSec = sec;
       const mode = p.get('mode');
       if (mode && ['shadow', 'scenes', 'vlog'].includes(mode)) speakMode = mode;
+      const club = p.get('club');
+      if (club) { S.clubCode = club.toUpperCase(); S.onboarded = true; STORE.save(S); curTab = 'ligas'; commMode = 'clubs'; }
       const tab = p.get('tab');
       if (tab === 'escenas') { curTab = 'hablar'; speakMode = 'scenes'; }
       else if (tab && ['hoy', 'input', 'hablar', 'ligas', 'puente'].includes(tab)) curTab = tab;
@@ -1724,6 +1881,8 @@
   addEventListener('keydown', (e) => {
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+    if (e.key === 'ArrowLeft' && $('#swFalse')) { e.preventDefault(); $('#swFalse').click(); return; }
+    if (e.key === 'ArrowRight' && $('#swTrue')) { e.preventDefault(); $('#swTrue').click(); return; }
     if (e.key >= '1' && e.key <= '4') {
       const opts = document.querySelectorAll('.ex .opt');
       const idx = Number(e.key) - 1;
