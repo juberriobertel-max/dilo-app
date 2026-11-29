@@ -1602,9 +1602,9 @@
       const html = rows.map((r, i) => `<div class="lb-row ${r.isMe ? 'me' : ''}">
         <span class="lb-rank">${i < 3 ? ['🥇', '🥈', '🥉'][i] : '#' + (i + 1)}</span>
         <span style="font-size:1.3rem">${esc(r.avatar)}</span>
-        <div style="flex:1;min-width:0"><b>${esc(r.name)}${r.isMe ? ' (Tú)' : ''}</b><small style="display:block;color:var(--mut)">${r.speakingAvg ? `Voz ${r.speakingAvg}% · ` : ''}🔥 ${r.streak || 0}${r.isBot ? ' · Referencia' : ''}</small></div>
+        <div style="flex:1;min-width:0"><b>${esc(r.name)}${r.isMe ? ' (Tú)' : ''}</b><small style="display:block;color:var(--mut)">${r.speakingAvg ? `Voz ${r.speakingAvg}% · ` : ''}🔥 ${r.streak || 0}</small></div>
         <b>${r.score} pts</b>
-      </div>`).join('');
+      </div>`).join('') + (rows.length <= 1 ? '<div class="ant-empty-note">Solo aparecen estudiantes reales en esta liga. Invita amigos o guarda tu cuenta en la nube para ver más participantes.</div>' : '');
       const el = $('#lbList');
       if (el) el.innerHTML = html;
     });
